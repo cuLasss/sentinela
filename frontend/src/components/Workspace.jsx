@@ -48,7 +48,7 @@ function KillChain({ stages }) {
         <h2 id="cadeia-t" className="card-title">
           Cadeia do ataque
         </h2>
-        <span className="muted small">{on.size ? `${on.size} de 7 fases` : 'nenhuma fase'}</span>
+        <span className="muted small">{on.size ? `${on.size} de ${STAGES.length} fases` : 'nenhuma fase'}</span>
       </div>
       <ol className="chain">
         {STAGES.map((s) => (

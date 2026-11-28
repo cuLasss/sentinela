@@ -203,6 +203,7 @@ function makeEvent({ ts_ms, level = null, message, line, file, line_no, multilin
     target_user: null,
     uid: null,
     cmd: null,
+    cmd_type: null,
     run_as: null,
     tty: null,
     cwd: null,

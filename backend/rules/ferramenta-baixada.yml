@@ -1,24 +1,25 @@
-title: Binário baixado e preparado para execução em pasta temporária
+title: Ferramenta baixada de fora para ser executada
 id: ferramenta-baixada
 status: stable
 description: >
-  Download de arquivo remoto para /tmp, /dev/shm ou pasta oculta, ou um arquivo
-  dessas pastas tornado executável. É assim que o invasor traz as próprias
-  ferramentas (minerador, backdoor, scanner) para dentro do servidor.
+  Download de arquivo remoto para /tmp, /dev/shm ou pasta oculta, script baixado
+  e executado direto no shell (curl | sh), ou um arquivo dessas pastas tornado
+  executável. É assim que o invasor traz as próprias ferramentas (minerador,
+  backdoor, scanner) para dentro do servidor.
 level: high
 stage: execucao
 tags: [attack.command_and_control, attack.t1105, attack.defense_evasion, attack.t1222.002]
 detection:
   download_tmp:
     event_type: exec.download
-    cmd|re: '(/tmp/|/dev/shm/|/var/tmp/|/\.[\w-]+/)'
+    cmd|re: '(/tmp/|/dev/shm/|/var/tmp/|/\.[\w-]+/|\|\s*(sudo\s+)?(ba|z|da)?sh\b)'
   chmod_tmp:
     event_type: exec.tmp_binary
   condition: download_tmp or chmod_tmp
 group-by: [host, user]
-summary: "{user} baixou ou preparou um executável em pasta temporária em {host}: {cmd}"
+summary: "{user} baixou de fora um executável ou script para rodar em {host}: {cmd}"
 falsepositives:
-  - Script de instalação legítimo que usa /tmp (confira a URL de origem)
+  - Script de instalação legítimo que usa /tmp ou "curl | sh" (confira a URL de origem)
 response:
   - Copiar o arquivo para análise (sha256sum) antes de apagar
   - Verificar processos em execução a partir de /tmp

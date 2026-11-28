@@ -58,6 +58,7 @@ export const STAGES = [
   { id: 'escalada', label: 'Escalada de privilégio', help: 'virar root' },
   { id: 'persistencia', label: 'Persistência', help: 'garantir a volta' },
   { id: 'evasao', label: 'Evasão de defesa', help: 'apagar rastros' },
+  { id: 'exfiltracao', label: 'Coleta e exfiltração', help: 'levar os dados' },
 ];
 export const STAGE_LABEL = Object.fromEntries(STAGES.map((s) => [s.id, s.label]));
 
@@ -88,7 +89,7 @@ export function mitreUrl(t) {
 export function stageSeverity(ev) {
   if (!ev) return 'info';
   if (ev.type === 'auth.ssh.accepted' || ev.type === 'auth.ssh.root_accepted') return 'critica';
-  if (['execucao', 'escalada', 'persistencia', 'evasao', 'descoberta'].includes(ev.stage)) return ev.level === 'info' ? 'alta' : 'critica';
+  if (['execucao', 'escalada', 'persistencia', 'evasao', 'descoberta', 'exfiltracao'].includes(ev.stage)) return ev.level === 'info' ? 'alta' : 'critica';
   if (ev.stage === 'acesso_inicial') return 'alta';
   if (ev.stage === 'reconhecimento') return 'media';
   return 'info';

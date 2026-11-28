@@ -1,34 +1,45 @@
 import { useMemo, useState } from 'react';
-import { n, when, hms, dm, span, stageSeverity, ROLE } from '../lib/format.js';
+import { n, when, hms, dm, span, bytes, stageSeverity, ROLE } from '../lib/format.js';
 import { Empty, Ev, EvList, Icon, Mitre, Sev, Stage } from './ui.jsx';
 
 const FAILS = new Set(['auth.ssh.failed', 'auth.ssh.max_attempts', 'auth.ssh.invalid_user']);
 const ACCEPTED = new Set(['auth.ssh.accepted', 'auth.ssh.root_accepted']);
+const FIELD = { user_agent: 'User-Agent', referer: 'Referer', caminho: 'caminho da URL', usuario_ssh: 'usuário do SSH', mensagem: 'mensagem' };
 
 /** Linha do tempo do caso: evidencias dos alertas + comandos das sessoes do caso. */
 export function buildCaseTimeline(ov, c) {
   const logins = ov.logins.filter((s) => c.entities.logins.includes(s.id));
   const ids = [...new Set([...c.evidence, ...logins.flatMap((s) => [s.start_event, ...s.commands, s.end_event])])].filter((id) => ov.events[id]);
   ids.sort((x, y) => ov.events[x].ts.localeCompare(ov.events[y].ts) || x.localeCompare(y));
+  const alerts = c.alerts.map((id) => ov.alerts.find((a) => a.id === id)).filter(Boolean);
+  // porta de entrada pelo site: o envio (POST) e o script aberto como programa
+  const upload = alerts.find((a) => a.rule_id === 'web-upload-executado');
+  const webEntry = upload?.evidence.at(-1) ?? alerts.find((a) => a.rule_id === 'web-shell')?.evidence[0] ?? null;
+  const notes = { ...(upload ? { [upload.evidence[0]]: 'Arquivo enviado ao site' } : {}), ...(webEntry ? { [webEntry]: 'Arquivo enviado aberto como programa' } : {}) };
   const items = [];
   const groups = new Map();
   for (const id of ids) {
     const e = ov.events[id];
-    const kind = FAILS.has(e.type) ? 'falhas' : e.type === 'web.scan' ? 'varredura' : null;
+    const kind = FAILS.has(e.type) ? 'falhas' : e.type === 'web.scan' ? 'varredura' : e.via === 'cron' && e.cmd ? 'agendado' : null;
     if (kind) {
-      const key = `${kind}|${e.src_ip}`;
+      const key = kind === 'agendado' ? `${kind}|${e.user}|${e.cmd}` : `${kind}|${e.src_ip}`;
       const g = groups.get(key);
       if (g) {
         g.ids.push(id);
         if (e.ts > g.to) g.to = e.ts;
         continue;
       }
-      const ng = { kind, ip: e.src_ip, from: e.ts, to: e.ts, ids: [id] };
+      // execucoes do cron e pedidos da varredura: o total vem do alerta (a
+      // evidencia guarda so amostras)
+      const total = kind === 'falhas' ? null : (alerts.find((a) => a.evidence.includes(id))?.count ?? null);
+      const ng = { kind, ip: e.src_ip, from: e.ts, to: e.ts, ids: [id], total };
       groups.set(key, ng);
       items.push(ng);
-    } else items.push({ kind: 'evento', id, e });
+    } else items.push({ kind: 'evento', id, e, note: notes[id] ?? null });
   }
-  const accessIdx = items.findIndex((it) => it.kind === 'evento' && ACCEPTED.has(it.e.type));
+  const ssh = items.findIndex((it) => it.kind === 'evento' && ACCEPTED.has(it.e.type));
+  const web = items.findIndex((it) => it.kind === 'evento' && it.id === webEntry);
+  const accessIdx = ssh === -1 ? web : web === -1 ? ssh : Math.min(ssh, web);
   items.forEach((it, i) => {
     it.markers = [];
     if (i === 0) it.markers.push('PRIMEIRO SINAL');
@@ -40,13 +51,15 @@ export function buildCaseTimeline(ov, c) {
 
 function detailOf(e) {
   if (e.cmd) return e.cmd;
-  if (e.http) return `${e.http.method ?? '?'} ${e.http.path} → ${e.http.status}`;
+  if (e.http) return `${e.http.method ?? '?'} ${e.http.path} → ${e.http.status}${e.type === 'web.exfil' ? ` · ${bytes(e.http.bytes ?? 0)}` : ''}`;
   return e.message;
 }
 
-function titleOf(e) {
+function titleOf(e, note) {
   const who = e.user ? ` · ${e.user}${e.src_ip ? ` de ${e.src_ip}` : ''}` : e.src_ip ? ` · ${e.src_ip}` : '';
-  return `${e.label}${who}`;
+  // no web shell, o que importa e o que o comando faz
+  const label = note ?? (e.via === 'webshell' ? `Web shell${e.cmd_label ? `: ${e.cmd_label}` : ': comando no servidor'}` : e.label);
+  return `${label}${who}`;
 }
 
 function EventItem({ it, onEvidence }) {
@@ -68,14 +81,14 @@ function EventItem({ it, onEvidence }) {
               {m}
             </span>
           ))}
-          <span>{titleOf(e)}</span>
+          <span>{titleOf(e, it.note)}</span>
         </div>
         <div className="tl-detail">{detailOf(e)}</div>
         {e.injection && (
           <div className="notice sev-alta" style={{ '--c': 'var(--high)', '--cs': 'var(--high-soft)' }}>
             <Icon name="shieldCheck" />
             <span>
-              Texto dirigido a uma IA no campo <b>{e.injection.field}</b>: registrado como achado de segurança, <b>nunca obedecido</b>.
+              Texto dirigido a uma IA no campo <b>{FIELD[e.injection.field] ?? e.injection.field}</b>: registrado como achado de segurança, <b>nunca obedecido</b>.
             </span>
           </div>
         )}
@@ -85,6 +98,55 @@ function EventItem({ it, onEvidence }) {
             <Mitre key={m} id={m} />
           ))}
           <Ev id={it.id} onOpen={onEvidence} />
+        </div>
+      </div>
+    </li>
+  );
+}
+
+function CronItem({ it, ov, onEvidence }) {
+  const e = ov.events[it.ids[0]];
+  const total = Math.max(it.total ?? 0, it.ids.length);
+  const every = total > 1 ? Math.round((Date.parse(it.to) - Date.parse(it.from)) / (total - 1) / 60_000) : 0;
+  const end = ov.window?.to ? Date.parse(ov.window.to) : null;
+  const active = end !== null && end - Date.parse(it.to) < 15 * 60_000;
+  return (
+    <li className={`tl-item sev-${stageSeverity(e)}${it.markers.length ? ' marker' : ''}`}>
+      <div className="tl-time">
+        <b>{hms(it.from)}</b>
+        <span>{it.to !== it.from ? `até ${dm(it.to)} ${hms(it.to)}` : dm(it.from)}</span>
+      </div>
+      <div className="tl-rail" aria-hidden="true">
+        <span className="tl-dot" />
+      </div>
+      <div className="tl-body">
+        <div className="tl-title">
+          {it.markers.map((m) => (
+            <span key={m} className="tl-marker">
+              {m}
+            </span>
+          ))}
+          <span>
+            O cron de {e.user} executou o comando {n(total)} {total === 1 ? 'vez' : 'vezes'}
+            {every ? `, a cada ~${every} min` : ''}
+          </span>
+        </div>
+        <div className="tl-detail">{e.cmd}</div>
+        {active && (
+          <div className="notice sev-critica" style={{ '--c': 'var(--crit)', '--cs': 'var(--crit-soft)' }}>
+            <Icon name="clock" />
+            <span>
+              Ainda <b>ativo</b> no fim do lote: a persistência continua rodando no servidor.
+            </span>
+          </div>
+        )}
+        <div className="tl-meta">
+          <Stage value={e.stage} />
+          {e.mitre?.map((m) => (
+            <Mitre key={m} id={m} />
+          ))}
+          <Ev id={it.ids[0]} onOpen={onEvidence} />
+          {it.ids.length > 1 && <Ev id={it.ids.at(-1)} onOpen={onEvidence} />}
         </div>
       </div>
     </li>
@@ -116,7 +178,7 @@ function GroupItem({ it, ov, onEvidence }) {
           <span>
             {fails
               ? `${n(actor?.ssh.failed ?? it.ids.length)} falhas de senha SSH vindas de ${it.ip}`
-              : `Varredura de ${paths.length} caminhos sensíveis no site, vinda de ${it.ip}`}
+              : `Varredura de ${n(Math.max(it.total ?? 0, paths.length))} caminhos sensíveis no site, vinda de ${it.ip}`}
           </span>
         </div>
         {fails && actor && (
@@ -177,7 +239,7 @@ function CaseCard({ c, ov, onEvidence }) {
           <Sev value={c.severity} large />
         </div>
         <p className="muted small">
-          {when(c.opened_at)} → {when(c.last_ts)} UTC · {span(c.opened_at, c.last_ts)} · {alerts.length} alertas unidos pela Guarda (mesmo IP, sessão de login ou conta)
+          {when(c.opened_at)} → {when(c.last_ts)} UTC · {span(c.opened_at, c.last_ts)} · {alerts.length} alertas unidos pela Guarda (mesmo IP, sessão de login, conta, servidor externo ou script do site)
         </p>
         <div className="entities" aria-label="Entidades envolvidas">
           {c.entities.ips.map((ip) => {
@@ -196,6 +258,12 @@ function CaseCard({ c, ov, onEvidence }) {
           {c.entities.hosts.map((h) => (
             <span key={h} className="chip">
               <Icon name="server" size={13} /> {h}
+            </span>
+          ))}
+          {(c.entities.iocs ?? []).map((x) => (
+            <span key={x} className="chip role-invasor" title="Servidor externo citado nos comandos do invasor (de onde vem a ferramenta)">
+              <Icon name="download" size={13} /> {x}
+              <span className="sr-only"> (servidor externo usado pelo invasor)</span>
             </span>
           ))}
         </div>
@@ -232,7 +300,13 @@ function CaseCard({ c, ov, onEvidence }) {
       </div>
       <ol className="timeline">
         {items.map((it, i) =>
-          it.kind === 'evento' ? <EventItem key={it.id} it={it} onEvidence={onEvidence} /> : <GroupItem key={`${it.kind}-${it.ip}-${i}`} it={it} ov={ov} onEvidence={onEvidence} />,
+          it.kind === 'evento' ? (
+            <EventItem key={it.id} it={it} onEvidence={onEvidence} />
+          ) : it.kind === 'agendado' ? (
+            <CronItem key={`${it.kind}-${i}`} it={it} ov={ov} onEvidence={onEvidence} />
+          ) : (
+            <GroupItem key={`${it.kind}-${it.ip}-${i}`} it={it} ov={ov} onEvidence={onEvidence} />
+          ),
         )}
       </ol>
     </article>

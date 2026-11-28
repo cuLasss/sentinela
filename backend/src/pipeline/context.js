@@ -24,7 +24,7 @@
  * tela abrir a linha crua original com a vizinhanca.
  */
 
-import { STAGE_LABEL, typeLabel } from '../security/normalize.js';
+import { STAGES, STAGE_LABEL, typeLabel } from '../security/normalize.js';
 
 // PT-BR + trechos de log: ~3,5 caracteres por token e estimativa conservadora
 const tokens = (s) => Math.ceil(s.length / 3.5);
@@ -63,9 +63,9 @@ export function assess({ actors, logins, bursts, alerts = [], cases = [] }) {
     if (lead) {
       const hosts = lead.entities.hosts.length ? ` em ${lead.entities.hosts.join(', ')}` : '';
       const more = cases.length > 1 ? ` (e mais ${cases.length - 1} caso${cases.length > 2 ? 's' : ''})` : '';
-      why.push(`${lead.title}${hosts}: ${lead.stages.length} de 7 fases do ataque observadas, ${lead.entities.ips.length} IP${lead.entities.ips.length > 1 ? 's' : ''} envolvido${lead.entities.ips.length > 1 ? 's' : ''}${more}.`);
+      why.push(`${lead.title}${hosts}: ${lead.stages.length} de ${STAGES.length} fases do ataque observadas, ${lead.entities.ips.length} IP${lead.entities.ips.length > 1 ? 's' : ''} envolvido${lead.entities.ips.length > 1 ? 's' : ''}${more}.`);
     }
-    if (invasores.length) why.push(`${invasores.length} ${invasores.length > 1 ? 'atores obtiveram' : 'ator obteve'} acesso depois de tentativas sistemáticas`);
+    if (invasores.length) why.push(`${invasores.length} ${invasores.length > 1 ? 'IPs obtiveram' : 'IP obteve'} acesso ao servidor`);
     if (suspicious.length) why.push(`${suspicious.length} ${suspicious.length > 1 ? 'sessões' : 'sessão'} de login com comandos suspeitos (fases: ${[...stages].map((s) => STAGE_LABEL[s] ?? s).join(', ')})`);
   } else if (suspicious.length || cases.length) {
     // caso aberto pela Guarda (alerta alto) sem acesso comprovado: suspeito,
@@ -252,8 +252,13 @@ function compactEvent(ev) {
     program: ev.program ?? null,
     src_ip: ev.src_ip ?? null,
     user: ev.user ?? null,
+    target_user: ev.target_user ?? null,
     cmd: ev.cmd ?? null,
-    http: ev.http ? { method: ev.http.method, path: ev.http.path, status: ev.http.status, ua_class: ev.http.ua_class } : null,
+    // por onde o comando chegou (sudo, cron, web shell) e o que ele faz
+    via: ev.via ?? null,
+    cmd_type: ev.cmd_type ?? null,
+    cmd_label: ev.cmd_type ? typeLabel(ev.cmd_type) : null,
+    http: ev.http ? { method: ev.http.method, path: ev.http.path, status: ev.http.status, bytes: ev.http.bytes ?? 0, ua_class: ev.http.ua_class } : null,
     injection: ev.injection ?? null,
     login_ids: ev.login_ids ?? null,
     message: firstLine(ev.message).slice(0, 400),
@@ -400,12 +405,12 @@ function renderCases(ctx) {
   if (!ctx.cases.length) return null;
   return [
     '<casos>',
-    'casos abertos pela Guarda: alertas que compartilham IP, sessao de login ou conta foram unidos na mesma historia',
+    'casos abertos pela Guarda: alertas que compartilham IP, sessao de login, conta, servidor externo citado em comando ou script do site foram unidos na mesma historia',
     ...ctx.cases.map((c) =>
       [
         `${c.id} [${c.severity}] ${c.title} · ${dm(c.opened_at)} ${hms(c.opened_at)} → ${dm(c.last_ts)} ${hms(c.last_ts)}`,
         `  fases: ${c.stages.map((s) => STAGE_LABEL[s] ?? s).join(' → ') || 'n/d'} · tecnicas: ${c.mitre.join(', ') || 'n/d'}`,
-        `  entidades: IPs ${c.entities.ips.join(', ') || '-'} · contas ${c.entities.users.join(', ') || '-'} · hosts ${c.entities.hosts.join(', ') || '-'} · logins ${c.entities.logins.join(', ') || '-'}`,
+        `  entidades: IPs ${c.entities.ips.join(', ') || '-'} · contas ${c.entities.users.join(', ') || '-'} · hosts ${c.entities.hosts.join(', ') || '-'} · logins ${c.entities.logins.join(', ') || '-'}${c.entities.iocs?.length ? ` · servidores externos citados em comandos ${c.entities.iocs.join(', ')}` : ''}`,
         `  alertas: ${c.alerts.join(' ')}`,
         ...c.headline.map((h) => `  - ${h}`),
       ].join('\n'),

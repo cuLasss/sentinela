@@ -6,13 +6,14 @@ description: >
   sucesso. Web shell é controle remoto do servidor pelo navegador.
 level: critical
 stage: persistencia
+case_title: Invasão pelo site (web shell)
 tags: [attack.persistence, attack.t1505.003]
 detection:
   shell:
     event_type: web.webshell
     http.status|lt: 400
 group-by: [src_ip]
-summary: "{src_ip} acessou {path} com resposta {status}"
+summary: "{src_ip} rodou {count} comando(s) no servidor pelo navegador, via {endpoint} (último: {cmd})"
 falsepositives:
   - Ferramenta administrativa legada com parâmetro "cmd"
 response:

@@ -8,7 +8,7 @@
     "dev": "node --watch src/server.js",
     "start": "node src/server.js",
     "test": "node --check src/server.js && node --test test/*.test.js",
-    "cenario": "node scripts/gerar-cenario.mjs && node scripts/gerar-cenario.mjs ../samples/cenario-web01-rapido --pequeno"
+    "cenario": "node scripts/gerar-cenario.mjs && node scripts/gerar-cenario.mjs ../samples/cenario-web01-rapido --pequeno && node scripts/gerar-cenario.mjs --web"
   },
   "engines": {
     "node": ">=20"

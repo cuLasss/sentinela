@@ -224,7 +224,7 @@ export default function Home({ config, onOpen, notify }) {
             </p>
           </div>
         </div>
-        <div className="grid-3">
+        <div className="grid-2">
           {(scenarios ?? []).map((s) => (
             <button key={s.id} type="button" className="card scenario" onClick={() => demo(s.id)} disabled={!s.available || Boolean(starting)} aria-describedby={`sc-${s.id}`}>
               <div className="row" style={{ justifyContent: 'space-between', width: '100%', flexWrap: 'nowrap', alignItems: 'flex-start' }}>

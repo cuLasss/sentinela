@@ -1,0 +1,34 @@
+title: Arquivo enviado ao site e executado como programa
+id: web-upload-executado
+status: stable
+description: >
+  O mesmo IP envia um arquivo por um formulário do site e, logo depois, acessa
+  com sucesso um script (.php, .jsp, .aspx) servido da pasta de uploads. É o
+  caminho clássico do web shell: o formulário aceitou código no lugar de um
+  documento ou de uma imagem, e o servidor executou esse código.
+level: critical
+stage: acesso_inicial
+case_title: Invasão pelo site (upload de web shell)
+tags: [attack.initial_access, attack.t1190, attack.persistence, attack.t1505.003]
+detection:
+  envio:
+    event_type: [web.request, web.attack]
+    http.method: POST
+    http.status|gte: 200
+    http.status|lt: 300
+    http.path|re: '(upload|anexo|arquivo|documento|foto|imagem|avatar|importa|media)'
+  execucao:
+    event_type: [web.attack, web.webshell]
+    attack: script_em_uploads
+    http.status|lt: 400
+correlation:
+  type: temporal_ordered
+  rules: [envio, execucao]
+  group-by: [src_ip]
+  timespan: 1h
+summary: "{src_ip} enviou um arquivo ao site e, {gap} depois, executou {endpoint} (resposta {status})"
+falsepositives:
+  - Sistema que gera scripts na pasta de uploads de propósito (raro, e perigoso por si só)
+response:
+  - Configurar o servidor web para nunca executar scripts na pasta de uploads
+  - Corrigir o formulário de envio para aceitar só os tipos esperados, validando o conteúdo do arquivo e não só a extensão

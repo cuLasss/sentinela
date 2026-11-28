@@ -41,6 +41,10 @@ const MAX_KEYS_PER_RULE = 50_000;
 const MAX_ALERTS = 2_000;
 const EVIDENCE_HEAD = 4;
 const EVIDENCE_TAIL = 2;
+// alem do comeco e do fim: cada evento que traz um tipo de acao NOVO para o
+// alerta (o download no meio de dez comandos de web shell, por exemplo)
+const EVIDENCE_MARKS = 6;
+const markOf = (ev) => ev.cmd_type ?? ev.event_type;
 
 export function parseDuration(v, where = 'timespan') {
   const m = /^(\d+)\s*(s|m|h|d)$/.exec(String(v ?? '').trim());
@@ -327,8 +331,16 @@ export function createGuard(rules = loadRules()) {
       cur.count += 1;
       cur.last_ms = ev.ts_ms;
       cur.last_ts = ev.ts;
-      cur.tail.push(ev);
-      if (cur.tail.length > EVIDENCE_TAIL) cur.tail.shift();
+      const mark = markOf(ev);
+      if (!cur.seen.has(mark) && cur.marks.length < EVIDENCE_MARKS) {
+        cur.seen.add(mark);
+        cur.marks.push(ev);
+      } else {
+        cur.tail.push(ev);
+        if (cur.tail.length > EVIDENCE_TAIL) cur.tail.shift();
+      }
+      if (ev.stage) cur.stages.add(ev.stage);
+      for (const t of ev.mitre ?? []) cur.mitre.add(t);
       Object.assign(cur.vars, vars);
       return cur;
     }
@@ -348,6 +360,10 @@ export function createGuard(rules = loadRules()) {
       last_ts: ev.ts,
       head: head.length > EVIDENCE_HEAD + 1 ? [...head.slice(0, EVIDENCE_HEAD), head.at(-1)] : head,
       tail: [],
+      marks: [],
+      seen: new Set(head.map(markOf)),
+      stages: new Set(head.map((e) => e.stage).filter(Boolean)),
+      mitre: new Set(head.flatMap((e) => e.mitre ?? [])),
       vars: { ...vars },
     };
     alerts.push(a);
@@ -446,9 +462,11 @@ function interpolate(template, vars) {
   return template.replace(/\{([\w.]+)\}/g, (_, k) => (vars[k] !== undefined && vars[k] !== null ? String(vars[k]) : `{${k}}`));
 }
 
+const fmtBytes = (b) => (b >= 1_048_576 ? `${(b / 1_048_576).toFixed(1).replace('.', ',')} MB` : b >= 1024 ? `${Math.round(b / 1024)} KB` : `${b} bytes`);
+
 function finalizeAlert(a) {
   const r = a.rule;
-  const evidence = [...a.head, ...a.tail].filter((x, i, arr) => arr.indexOf(x) === i);
+  const evidence = [...a.head, ...a.marks, ...a.tail].filter((x, i, arr) => arr.indexOf(x) === i).sort((x, y) => x.ts_ms - y.ts_ms);
   const trigger = evidence.at(-1);
   const vars = {
     count: a.count.toLocaleString('pt-BR'),
@@ -461,7 +479,9 @@ function finalizeAlert(a) {
     src_ip: trigger.src_ip ?? '?',
     cmd: trigger.cmd ?? '?',
     path: trigger.http?.path ?? '?',
+    endpoint: trigger.http?.path?.split('?')[0] ?? '?',
     status: trigger.http?.status ?? '?',
+    size: trigger.http ? fmtBytes(trigger.http.bytes ?? 0) : '?',
     ...Object.fromEntries(Object.entries(a.group).map(([k, v]) => [k, v])),
     ...a.vars,
   };
@@ -473,8 +493,9 @@ function finalizeAlert(a) {
     severity: r.severity,
     category: r.category,
     stage: r.stage,
-    stages: [r.stage, ...evidence.map((e) => e.stage)].filter(Boolean).filter((s, i, arr) => arr.indexOf(s) === i),
-    mitre: [...new Set([...r.mitre, ...evidence.flatMap((e) => e.mitre ?? [])])],
+    // fases e tecnicas de TODOS os eventos do alerta, nao so dos guardados como evidencia
+    stages: [r.stage, ...evidence.map((e) => e.stage), ...a.stages].filter(Boolean).filter((s, i, arr) => arr.indexOf(s) === i),
+    mitre: [...new Set([...r.mitre, ...evidence.flatMap((e) => e.mitre ?? []), ...a.mitre])],
     count: a.count,
     group: a.group,
     entity: Object.entries(a.group).map(([k, v]) => `${k}=${v}`).join(' '),
@@ -490,6 +511,21 @@ function finalizeAlert(a) {
 
 // ─────────────────────────────── casos ────────────────────────────────────────
 
+/**
+ * Indicadores de comprometimento dentro de um comando: o IP ou dominio de onde
+ * o invasor baixa as ferramentas. Dois alertas que falam com o mesmo servidor
+ * externo sao a mesma operacao, mesmo sem IP de origem ou conta em comum.
+ */
+const IOC_RE = /\b(?:https?|ftp):\/\/([a-z0-9.-]+)|\b((?:\d{1,3}\.){3}\d{1,3})\b/gi;
+function iocs(cmd) {
+  const out = [];
+  for (const m of String(cmd ?? '').matchAll(IOC_RE)) {
+    const v = (m[1] ?? m[2]).toLowerCase();
+    if (!isPrivateIp(v) && v !== 'localhost') out.push(v);
+  }
+  return out;
+}
+
 /** Chaves de entidade de um alerta: o que permite dizer "e a mesma historia". */
 function alertKeys(al) {
   const keys = new Set();
@@ -499,6 +535,10 @@ function alertKeys(al) {
     if (ev.login_id) keys.add(`login:${ev.login_id}`);
     for (const id of ev.login_ids ?? []) keys.add(`login:${id}`);
     if (ev.target_user) keys.add(`conta:${ev.host ?? host}|${ev.target_user}`);
+    for (const ioc of iocs(ev.cmd)) keys.add(`ioc:${ioc}`);
+    // o mesmo script malicioso do site, respondendo com sucesso, e a mesma porta
+    // dos fundos — mesmo quando quem a usa chega de outro IP
+    if (ev.http && ev.http.status < 400 && ev.attack?.some((x) => x === 'webshell' || x === 'script_em_uploads')) keys.add(`script:${ev.http.path.split('?')[0]}`);
   }
   for (const [k, v] of Object.entries(al.group)) if (['user', 'target_user', 'conta'].includes(k)) keys.add(`conta:${host}|${v}`);
   return keys;
@@ -541,6 +581,8 @@ function buildCases(alerts) {
     const users = [...new Set(evidence.flatMap((e) => [tried.has(e.event_type) ? null : e.user, e.target_user]).filter(Boolean))];
     const hosts = [...new Set(evidence.map((e) => e.host).filter(Boolean))];
     const logins = [...new Set(evidence.flatMap((e) => [e.login_id, ...(e.login_ids ?? [])]).filter(Boolean))];
+    // servidores externos citados nos comandos (de onde vem a ferramenta)
+    const iocList = [...new Set(evidence.flatMap((e) => iocs(e.cmd)))].filter((v) => !ips.includes(v));
     cases.push({
       title: lead.case_title ?? lead.title,
       severity: Object.keys(SEVERITY_RANK).find((k) => SEVERITY_RANK[k] === top),
@@ -551,7 +593,7 @@ function buildCases(alerts) {
       lead_alert: lead.id,
       stages,
       mitre: [...new Set(members.flatMap((m) => m.mitre))],
-      entities: { ips, users, hosts, logins },
+      entities: { ips, users, hosts, logins, iocs: iocList },
       evidence: evidence.slice(0, 80),
       headline: members.filter((m) => SEVERITY_RANK[m.severity] >= SEVERITY_RANK.media).map((m) => m.reason),
     });

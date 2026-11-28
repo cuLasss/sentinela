@@ -6,7 +6,7 @@ Node.js 20+ / Express. Lê logs em streaming, detecta com a Guarda, correlaciona
 npm install
 npm run cenario   # gera os cenários sintéticos de demonstração em ../samples
 npm start         # API em http://127.0.0.1:4000 (serve ../frontend/dist se existir)
-npm test          # 37 testes
+npm test          # 44 testes
 ```
 
 ## Mapa
@@ -19,7 +19,7 @@ npm test          # 37 testes
 | `src/report/` | Relatório por regras (`deterministic.js`) e exportação Word/PDF (`export.js`) |
 | `src/ai/` | Prompts do Analista e do Revisor, auditoria do relatório, adaptadores Anthropic e OpenAI-compatível (BYOK) |
 | `src/collect/`, `src/ssh/`, `src/reduce/` | Coleta ao vivo via SSH sem agente (versão instalada; desligada na demonstração pública) |
-| `scripts/gerar-cenario.mjs` | Gerador determinístico do cenário "servidor web comprometido" |
+| `scripts/gerar-cenario.mjs` | Gerador determinístico dos cenários "servidor web comprometido" (invasão pelo SSH) e, com `--web`, "invasão pelo site" (portal de matrículas) |
 
 ## API principal
 

@@ -40,6 +40,15 @@ O caso reconstrói sozinho, com uma evidência clicável em cada passo:
 
 Os outros 590 alertas, que são robôs batendo na porta e falhando, ficam numa fila de triagem. Uma rajada de erros 502 causada por um deploy legítimo é identificada como **operacional**, não como ataque.
 
+Um segundo cenário, **invasão pelo site** (portal de matrículas de uma escola fictícia, 130 mil linhas), mostra a outra porta de entrada. Ali a Guarda junta num caso só, com as 8 fases do ataque:
+
+- o **"documento" da matrícula que era um script PHP**, enviado pelo formulário e executado da pasta de uploads;
+- os **comandos rodados pelo navegador** (web shell), entre eles a leitura do `.env` com a senha do banco;
+- um **sudo negado** e um **agendamento no cron** (`curl … | sh` a cada 5 minutos) que segue ativo até o fim do log. Ele entra no caso porque baixa do mesmo servidor externo que o web shell;
+- **outro IP reaproveitando o mesmo web shell** para compactar os documentos dos alunos e baixar o pacote de 46 MB pelo próprio site.
+
+O relatório recomenda tirar o script do ar, cortar a saída para o servidor externo, apagar a linha do cron sem travar a conta do site e avaliar a comunicação à ANPD (LGPD, art. 48).
+
 ## Por que confiar no resultado
 
 | | |
@@ -49,7 +58,7 @@ Os outros 590 alertas, que são robôs batendo na porta e falhando, ficam numa f
 | **Não se deixa enganar** | Log é dado hostil. Texto escrito para manipular uma IA (*prompt injection*) é detectado por regra e vira **achado de segurança**, nunca instrução. O modelo recebe o contexto isolado como dado não confiável. |
 | **Funciona sem IA** | A Guarda detecta, correlaciona e **monta o relatório completo pelas regras**, com os mesmos nove cabeçalhos, as mesmas citações e a mesma auditoria. Se a IA cair no meio (cota, rede) ou errar uma citação, o Sentinela cai para o relatório por regras e explica o motivo. |
 | **Sua chave, seus dados (BYOK)** | IA opcional com a chave do próprio usuário: Anthropic (Claude), Gemini, Groq, OpenRouter, Ollama local ou qualquer endpoint compatível. A chave vive só na memória da análise, e o provedor recebe algumas dezenas de linhas citáveis, não os arquivos inteiros. |
-| **Regras abertas** | A detecção é feita por 19 regras em YAML no estilo Sigma, que qualquer pessoa lê e altera. Nenhuma caixa-preta decide sozinha que houve ataque. |
+| **Regras abertas** | A detecção é feita por 21 regras em YAML no estilo Sigma, que qualquer pessoa lê e altera. Nenhuma caixa-preta decide sozinha que houve ataque. |
 
 ## Como funciona
 
@@ -71,9 +80,9 @@ flowchart LR
 | Etapa | Código | O que faz |
 |---|---|---|
 | Parser | [`backend/src/pipeline/generic.js`](backend/src/pipeline/generic.js) | Lê em lotes de 256 KB (memória constante), reconhece ISO/RFC 3339, syslog clássico e access log; aplica o fuso de cada linha. |
-| Normalizador | [`backend/src/security/normalize.js`](backend/src/security/normalize.js) | sshd, sudo, PAM, useradd, cron, ufw e nginx/apache viram eventos tipados, com fase do ataque e técnica ATT&CK. Detecta prompt injection. |
+| Normalizador | [`backend/src/security/normalize.js`](backend/src/security/normalize.js) | sshd, sudo, PAM, useradd, cron, ufw e nginx/apache viram eventos tipados, com fase do ataque e técnica ATT&CK. O comando que viaja na URL de um web shell é classificado como se tivesse sido digitado no terminal. Detecta prompt injection, inclusive com acento escapado pelo nginx. |
 | Atores e logins | [`security/entities.js`](backend/src/security/entities.js) · [`security/logins.js`](backend/src/security/logins.js) | Papel de cada IP decidido por regra (invasor, atacante, ruído, crawler, legítimo). Cada comando via sudo é ligado ao login SSH que o executou. |
-| Guarda | [`security/guard.js`](backend/src/security/guard.js) · [`backend/rules/`](backend/rules) | Correlação estilo Sigma 2 (`event_count`, `value_count`, `temporal_ordered`). Alertas com IP, sessão ou conta em comum viram um caso. |
+| Guarda | [`security/guard.js`](backend/src/security/guard.js) · [`backend/rules/`](backend/rules) | Correlação estilo Sigma 2 (`event_count`, `value_count`, `temporal_ordered`). Alertas com IP, sessão, conta, servidor externo citado em comando ou script do site em comum viram um caso. |
 | Contexto | [`pipeline/context.js`](backend/src/pipeline/context.js) | O menor contexto que ainda responde à pergunta, dentro do orçamento de tokens, com as lacunas declaradas. |
 | Relatório | [`report/deterministic.js`](backend/src/report/deterministic.js) · [`ai/prompt-analise.js`](backend/src/ai/prompt-analise.js) · [`ai/report-quality.js`](backend/src/ai/report-quality.js) | Relatório por regras ou pelos agentes Analista e Revisor; a auditoria confere citações, seções e hipóteses antes de mostrar. |
 
@@ -135,14 +144,14 @@ Basta salvar o arquivo em `backend/rules/`. Uma regra inválida derruba a análi
 ## Testes
 
 ```bash
-cd backend && npm test    # 37 testes
+cd backend && npm test    # 44 testes
 ```
 
 Os testes cobrem:
 - o contrato do prompt (nove cabeçalhos, `ev_00000`, fontes `[fonte:…]` e as três famílias de hipótese);
 - o isolamento do contexto não confiável nos dois protocolos;
 - o normalizador e cada regra da Guarda;
-- a história inteira do cenário de demonstração;
+- a história inteira dos dois cenários de demonstração (invasão pelo SSH e invasão pelo site);
 - o modo degradado com um provedor de IA fora do ar;
 - uma guarda que falha se vocabulário de outro domínio ou identificador de terceiros voltar ao código.
 

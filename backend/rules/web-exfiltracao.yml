@@ -1,0 +1,23 @@
+title: Arquivo compactado baixado do site
+id: web-exfiltracao
+status: stable
+description: >
+  Um pacote de dados (.zip, .tgz, .sql, .bak) foi baixado com sucesso da pasta de
+  uploads, de um arquivo oculto ou de um caminho de backup, por um IP externo.
+  Site não serve backup: quando um arquivo assim sai, é sinal de dados levados
+  para fora.
+level: high
+stage: exfiltracao
+tags: [attack.exfiltration, attack.t1041, attack.collection, attack.t1560.001]
+detection:
+  download:
+    event_type: web.exfil
+    http.status|lt: 300
+    src_ip|private: false
+group-by: [src_ip]
+summary: "{src_ip} baixou {endpoint} ({size}) do site"
+falsepositives:
+  - Equipe baixando um backup ou um lote de documentos pelo site (deveria vir de IP conhecido)
+response:
+  - Investigar o conteúdo do arquivo baixado (uma cópia costuma ficar no servidor) para saber quais dados saíram
+  - Remover o arquivo do diretório público do site

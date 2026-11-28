@@ -21,6 +21,12 @@ export const SCENARIOS = [
     files: ['cenario-web01/auth.log', 'cenario-web01/access.log'],
   },
   {
+    id: 'invasao-pelo-site',
+    title: 'Invasão pelo site (portal de matrículas)',
+    summary: 'Dois dias de um portal escolar: um "documento" da matrícula que era um script, comandos pelo navegador, um agendamento que não para e os documentos dos alunos levados pelo próprio site.',
+    files: ['cenario-portal/access.log', 'cenario-portal/auth.log', 'cenario-portal/syslog'],
+  },
+  {
     id: 'servidor-web-rapido',
     title: 'Servidor web comprometido (versão rápida)',
     summary: 'O mesmo ataque, com menos tráfego em volta: cerca de 50 mil linhas, resultado em poucos segundos.',

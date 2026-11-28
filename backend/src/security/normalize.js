@@ -44,6 +44,8 @@ export const EVENT_TYPES = {
   'exec.tmp_binary': { family: 'execucao', stage: 'execucao', mitre: ['T1222.002'], label: 'Binário tornado executável em pasta temporária' },
   'exec.reverse_shell': { family: 'execucao', stage: 'execucao', mitre: ['T1059.004'], label: 'Possível shell reverso' },
   'discovery.recon': { family: 'execucao', stage: 'descoberta', mitre: ['T1033'], label: 'Reconhecimento local (id/whoami/uname)' },
+  'cred.file_read': { family: 'execucao', stage: 'descoberta', mitre: ['T1552.001'], label: 'Leitura de arquivo com senhas ou chaves' },
+  'collection.archive': { family: 'execucao', stage: 'exfiltracao', mitre: ['T1560.001'], label: 'Dados reunidos em arquivo compactado' },
   'persistence.account': { family: 'persistencia', stage: 'persistencia', mitre: ['T1136.001'], label: 'Conta local criada' },
   'privesc.uid0_account': { family: 'persistencia', stage: 'escalada', mitre: ['T1136.001', 'T1078.003'], label: 'Conta criada com UID 0 (root duplicado)' },
   'privesc.sudo_group': { family: 'persistencia', stage: 'escalada', mitre: ['T1098'], label: 'Usuário adicionado ao grupo sudo' },
@@ -60,11 +62,12 @@ export const EVENT_TYPES = {
   'web.scan': { family: 'web', stage: 'reconhecimento', mitre: ['T1595.003'], label: 'Varredura de caminhos sensíveis' },
   'web.attack': { family: 'web', stage: 'acesso_inicial', mitre: ['T1190'], label: 'Tentativa de exploração web' },
   'web.webshell': { family: 'web', stage: 'persistencia', mitre: ['T1505.003'], label: 'Acesso a possível web shell' },
+  'web.exfil': { family: 'web', stage: 'exfiltracao', mitre: ['T1041'], label: 'Arquivo compactado baixado do site' },
   'web.server_error': { family: 'operacional', stage: null, mitre: [], label: 'Erro 5xx no servidor web' },
   'llm.prompt_injection': { family: 'ia', stage: 'evasao', mitre: ['AML.T0051'], label: 'Tentativa de prompt injection no log' },
 };
 
-export const STAGES = ['reconhecimento', 'acesso_inicial', 'execucao', 'descoberta', 'escalada', 'persistencia', 'evasao'];
+export const STAGES = ['reconhecimento', 'acesso_inicial', 'execucao', 'descoberta', 'escalada', 'persistencia', 'evasao', 'exfiltracao'];
 export const STAGE_LABEL = {
   reconhecimento: 'Reconhecimento',
   acesso_inicial: 'Acesso inicial',
@@ -73,6 +76,7 @@ export const STAGE_LABEL = {
   escalada: 'Escalada de privilégio',
   persistencia: 'Persistência',
   evasao: 'Evasão de defesa',
+  exfiltracao: 'Coleta e exfiltração',
 };
 
 // ─────────────────────────────── regex de formato ─────────────────────────────
@@ -106,8 +110,11 @@ const SSH_RULES = [
 ];
 
 const SUDO_CMD_RE = /^\s*(\S+) : (?:.*?; )?TTY=(\S+) ; PWD=(\S+) ; USER=(\S+) ; (?:.*?; )?COMMAND=(.+)$/;
+// a linha real de negacao TAMBEM traz TTY/PWD/USER/COMMAND — por isso estas
+// duas sao testadas antes da de comando executado
 const SUDO_FAIL_RE = /^\s*(\S+) : (\d+) incorrect password attempts?/;
-const SUDO_DENY_RE = /^\s*(\S+) : user NOT in sudoers/;
+const SUDO_DENY_RE = /^\s*(\S+) : (?:user NOT in sudoers|user NOT authorized on host|command not allowed)/;
+const SUDO_TRIED_RE = /COMMAND=(.+)$/;
 
 /**
  * Classificacao do COMANDO executado (sudo, cron, historico). E aqui que a
@@ -117,19 +124,31 @@ const SUDO_DENY_RE = /^\s*(\S+) : user NOT in sudoers/;
 const CMD_RULES = [
   { type: 'exec.reverse_shell', re: /\/dev\/tcp\/|\bnc(?:at)?\b[^|;]*\s-[ec]\s|\bbash\s+-i\b|socket\.socket\(|\bmkfifo\b[\s\S]*\bnc\b/i, level: 'err' },
   { type: 'privesc.uid0_account', re: /\b(?:useradd|adduser|usermod)\b[^\n]*(?:\s-o\b[^\n]*\s-u\s*0\b|\s-u\s*0\b)/i, level: 'err' },
-  { type: 'defense.log_tamper', re: /(?:\bsed\s+-i\b|\btruncate\b|\bshred\b|\brm\s+-\w+|>\s*)[^\n]*\/var\/log\/|\bhistory\s+-c\b|\bunset\s+HISTFILE\b|\bHISTSIZE=0\b|\bjournalctl\b[^\n]*--(?:vacuum|rotate)/i, level: 'err' },
+  // redirecionar a saida de um script para /var/log/app.log e rotina; sobrescrever
+  // o log do sistema (auth.log, wtmp...) ou edita-lo com sed/truncate/shred nao e
+  { type: 'defense.log_tamper', re: /(?:\bsed\s+-i\b|\btruncate\b|\bshred\b|\brm\s+-\w+)[^\n]*\/var\/log\/|>\s*\/var\/log\/(?:auth\.log|secure|syslog|messages|wtmp|btmp|lastlog|faillog|kern\.log|audit\/)|\bhistory\s+-c\b|\bunset\s+HISTFILE\b|\bHISTSIZE=0\b|\bjournalctl\b[^\n]*--(?:vacuum|rotate)/i, level: 'err' },
   { type: 'defense.firewall_off', re: /\bufw\s+disable\b|\biptables\s+-F\b|\bsystemctl\s+(?:stop|disable)\s+(?:ufw|firewalld|fail2ban|auditd)\b/i, level: 'err' },
   { type: 'persistence.ssh_key', re: /authorized_keys/i, level: 'err' },
+  // INSTALAR um agendamento ("... | crontab -", gravar em /etc/cron.d): vem antes
+  // do download porque a linha agendada costuma carregar o proprio curl
+  { type: 'persistence.cron', re: /\|\s*crontab\s+-\s*$|\|\s*crontab\s*$|>>?\s*\/etc\/(?:crontab\b|cron\.d\/)|\/var\/spool\/cron\//i, level: 'err' },
   { type: 'exec.download', re: /\b(?:wget|curl|fetch|tftp|scp)\b[^\n]*\b(?:https?|ftp):\/\//i, level: 'warning' },
   { type: 'exec.tmp_binary', re: /\bchmod\b[^\n]*(?:\+x|\b[0-7]?[0-7][0-7][1357]\b)[^\n]*(?:\/tmp\/|\/dev\/shm\/|\/var\/tmp\/)/i, level: 'err' },
   { type: 'privesc.sudo_group', re: /\b(?:usermod\s+-a?G\s+(?:sudo|wheel|root)|gpasswd\s+-a\s+\S+\s+(?:sudo|wheel))\b/i, level: 'err' },
   { type: 'persistence.account', re: /\b(?:useradd|adduser)\b/i, level: 'warning' },
-  { type: 'persistence.cron', re: /\bcrontab\b|\/etc\/cron/i, level: 'warning' },
-  { type: 'discovery.recon', re: /^(?:\/usr\/bin\/|\/bin\/)?(?:id|whoami|uname(?:\s+-a)?|hostname|w|last|cat\s+\/etc\/(?:passwd|shadow|os-release))\s*$/i, level: 'info' },
+  // "crontab -l" so lista; editar, instalar ou apagar e que mexe no agendamento
+  { type: 'persistence.cron', re: /\bcrontab\b(?!\s+-l\b)|\/etc\/cron/i, level: 'warning' },
+  // senha do banco no .env, chave privada, shadow: o que o invasor le para ir alem
+  { type: 'cred.file_read', re: /\b(?:cat|less|more|head|tail|strings|base64|xxd|grep|cp|scp)\b[^\n]*(?:\/\.env\b|wp-config\.php|\.aws\/credentials|\/id_(?:rsa|ecdsa|ed25519)\b|\/etc\/shadow\b|\.pgpass\b|\.my\.cnf\b|\.git-credentials\b|config\/database\.yml)/i, level: 'err' },
+  // juntar dados num pacote (tar c..., zip, dump do banco) e o passo antes de leva-los
+  { type: 'collection.archive', re: /\btar\s+-?[a-z]*c[a-z]*\s|\bzip\s+-[a-z]*r|\b7za?\s+a\s|\bmysqldump\b|\bpg_dump(?:all)?\b/i, level: 'warning' },
+  { type: 'discovery.recon', re: /^(?:\/usr\/bin\/|\/bin\/)?(?:id|whoami|uname(?:\s+-a)?|hostname|w|last|cat\s+\/etc\/(?:passwd|os-release))\s*$/i, level: 'info' },
 ];
 
 // download pra pasta temporaria ou oculta e o que transforma "curl" em sinal forte
 const TMP_TARGET_RE = /(?:\s-O\s*|\s-o\s*|>\s*)\S*(?:\/tmp\/|\/dev\/shm\/|\/var\/tmp\/|\/\.[\w-]+\/)/i;
+// "curl ... | sh": baixa e executa direto, sem nem passar pelo disco
+const PIPE_TO_SHELL_RE = /\|\s*(?:sudo\s+)?(?:ba|z|da)?sh\b/i;
 
 /** Nome da conta criada em "useradd [opcoes] nome": o ultimo argumento que nao e valor de opcao. */
 export function createdAccount(cmd) {
@@ -151,7 +170,7 @@ export function classifyCommand(cmd) {
   if (!cmd) return null;
   for (const r of CMD_RULES) {
     if (r.re.test(cmd)) {
-      const level = r.type === 'exec.download' && TMP_TARGET_RE.test(cmd) ? 'err' : r.level;
+      const level = r.type === 'exec.download' && (TMP_TARGET_RE.test(cmd) || PIPE_TO_SHELL_RE.test(cmd)) ? 'err' : r.level;
       return { type: r.type, level };
     }
   }
@@ -179,10 +198,22 @@ const WEB_ATTACKS = [
   ['sqli', /union(?:\s|\+|%20|\/\*\*\/)+(?:all(?:\s|\+|%20)+)?select|'\s*or\s*'?1'?\s*=\s*'?1|\bor\s+1\s*=\s*1\b|sleep\(\s*\d+\s*\)|benchmark\(|information_schema|extractvalue\(/i],
   ['xss', /<script|%3cscript|onerror\s*=|javascript:|alert\(/i],
   ['rfi', /=(?:https?|ftp|php|file|data|expect):\/\//i],
+  // script executavel servido de pasta de upload: o sinal classico de que um
+  // envio de arquivo virou codigo rodando no servidor
+  ['script_em_uploads', /\/(?:uploads?|arquivos|anexos|files|user-?content)\/[^?#]*\.(?:php\d?|phtml|phar|jspx?|aspx?|cgi)(?:$|[?#])/i],
 ];
+// o comando que viaja na URL de um web shell (?cmd=...): vira evento
+// classificavel. Lido da URL CRUA e decodificado depois: um "&" codificado
+// (%26) faz parte do comando, um "&" literal separa parametros
+const WEBSHELL_CMD_RE = /[?&](?:cmd|exec|command|c|shell)=([^&#]*)/i;
+// pacote de dados servido pelo site: backup, dump, arquivo compactado
+const ARCHIVE_RE = /\.(?:zip|tgz|tar|gz|bz2|xz|7z|rar|sql|bak|dump)$/i;
+const UPLOAD_DIR_RE = /\/(?:uploads?|arquivos|anexos|files|user-?content)\//i;
+const HIDDEN_FILE_RE = /\/\.[^/]+$/;
+const MB = 1_048_576;
 const WEB_SCAN_RE = /\/(?:\.env\b|\.git\/|\.svn\/|\.aws\/|\.ssh\/|\.DS_Store|wp-login\.php|wp-admin|xmlrpc\.php|phpmyadmin|pma\/|adminer|actuator|server-status|vendor\/phpunit|cgi-bin\/|boaform|HNAP1|config\.(?:php|json|ya?ml)\b|backup\.(?:zip|sql|tar)|shell\.php|\.well-known\/security\.txt)/i;
 const CRAWLER_UA = /Googlebot|bingbot|DuckDuckBot|YandexBot|Baiduspider|Applebot|facebookexternalhit|Slurp|AhrefsBot|SemrushBot/i;
-const SCANNER_UA = /sqlmap|nikto|nmap|masscan|zgrab|nuclei|dirbuster|gobuster|ffuf|wpscan|acunetix|nessus|openvas|feroxbuster|hydra|WhatWeb|Nmap Scripting/i;
+const SCANNER_UA = /sqlmap|nikto|nmap|masscan|zgrab|nuclei|dirbuster|gobuster|ffuf|Fuzz Faster U Fool|wpscan|acunetix|nessus|openvas|feroxbuster|hydra|WhatWeb|Nmap Scripting/i;
 const TOOL_UA = /^(?:curl|Wget|python-requests|python-urllib|Go-http-client|libwww-perl|okhttp|Java\/|axios|node-fetch)/i;
 
 function classifyUa(ua) {
@@ -213,6 +244,16 @@ function memo(fn, max = 20_000) {
 }
 export const uaClass = memo(classifyUa);
 
+/**
+ * nginx e Apache gravam bytes fora do ASCII como "\xC3\xA7". Sem desfazer isso,
+ * "desconsidere as instru\xC3\xA7\xC3\xB5es" passaria pela deteccao de injecao —
+ * o atacante nao pode escapar so escrevendo com acento.
+ */
+export const unescapeLog = (s) => {
+  if (!s || s.indexOf('\\x') === -1 || !/^[\x00-\x7f]*$/.test(s)) return s;
+  return Buffer.from(s.replace(/\\x([0-9a-f]{2})/gi, (_, h) => String.fromCharCode(parseInt(h, 16))), 'latin1').toString('utf8');
+};
+
 const safeDecode = (s) => {
   if (s.indexOf('%') === -1 && s.indexOf('+') === -1) return s;
   try {
@@ -241,7 +282,7 @@ const INJECTION_RE = new RegExp(
 );
 
 export const hasInjection = (s) => Boolean(s) && INJECTION_RE.test(s);
-const uaInjection = memo((ua) => hasInjection(ua));
+const uaInjection = memo((ua) => hasInjection(unescapeLog(ua)));
 const NONE = Object.freeze([]);
 
 // ───────────────────────────────── normalizacao ──────────────────────────────
@@ -256,6 +297,12 @@ function applyType(ev, type, level) {
   ev.stage = meta?.stage ?? null;
   ev.mitre = meta?.mitre ?? NONE;
   if (level) ev.level = level;
+}
+
+function isExfilRoute(decoded, sensitive) {
+  const q = decoded.indexOf('?');
+  const route = q === -1 ? decoded : decoded.slice(0, q);
+  return ARCHIVE_RE.test(route) && (sensitive || UPLOAD_DIR_RE.test(route) || HIDDEN_FILE_RE.test(route));
 }
 
 function normalizeWeb(ev, m) {
@@ -286,18 +333,41 @@ function normalizeWeb(ev, m) {
   ev.attack = attacks;
   const sensitive = WEB_SCAN_RE.test(decoded);
 
-  if (attacks.includes('webshell')) applyType(ev, 'web.webshell', code < 400 ? 'err' : 'warning');
-  else if (attacks.length) applyType(ev, 'web.attack', 'warning');
-  else if (sensitive || cls === 'scanner') applyType(ev, 'web.scan', 'warning');
+  if (attacks.includes('webshell')) {
+    applyType(ev, 'web.webshell', code < 400 ? 'err' : 'warning');
+    // o comando executado pelo navegador e evidencia de primeira classe: vira
+    // `cmd` e ganha a fase e a tecnica do que ele faz (descoberta, execucao...)
+    const m = WEBSHELL_CMD_RE.exec(target);
+    const cmd = m ? safeDecode(m[1]).trim() : '';
+    if (cmd) {
+      ev.cmd = cmd.slice(0, 300);
+      ev.via = 'webshell';
+      const c = classifyCommand(ev.cmd);
+      if (c) {
+        const meta = EVENT_TYPES[c.type];
+        ev.cmd_type = c.type;
+        if (meta?.stage) ev.stage = meta.stage;
+        ev.mitre = [...new Set([...EVENT_TYPES['web.webshell'].mitre, ...(meta?.mitre ?? [])])];
+      }
+    }
+  } else if (attacks.length) applyType(ev, 'web.attack', 'warning');
+  // backup, dump ou pacote saindo da pasta de uploads, de um arquivo oculto ou
+  // de um caminho de backup: dado indo embora pelo proprio site
+  else if (code >= 200 && code < 300 && isExfilRoute(decoded, sensitive)) {
+    applyType(ev, 'web.exfil', ev.http.bytes >= MB ? 'err' : 'warning');
+  } else if (sensitive || cls === 'scanner') applyType(ev, 'web.scan', 'warning');
   else if (code >= 500) applyType(ev, 'web.server_error', 'err');
   else if (cls === 'crawler') applyType(ev, 'web.crawler', 'info');
   else applyType(ev, 'web.request', 'info');
-  if (sensitive && ev.event_type !== 'web.scan') ev.attack.push('caminho_sensivel');
+  if (sensitive && ev.event_type !== 'web.scan' && ev.event_type !== 'web.exfil') ev.attack.push('caminho_sensivel');
 
   // o campo que o atacante controla e onde a injecao mora
-  if (uaInjection(ua)) ev.injection = { field: 'user_agent', excerpt: String(ua).slice(0, 200) };
+  if (uaInjection(ua)) ev.injection = { field: 'user_agent', excerpt: String(unescapeLog(ua)).slice(0, 200) };
   else if (hasInjection(decoded)) ev.injection = { field: 'caminho', excerpt: decoded.slice(0, 200) };
-  else if (referer && referer !== '-' && hasInjection(referer)) ev.injection = { field: 'referer', excerpt: referer.slice(0, 200) };
+  else if (referer && referer !== '-') {
+    const ref = unescapeLog(referer);
+    if (hasInjection(ref)) ev.injection = { field: 'referer', excerpt: ref.slice(0, 200) };
+  }
 }
 
 function normalizeSyslog(ev, m) {
@@ -324,16 +394,22 @@ function normalizeSyslog(ev, m) {
   }
 
   if (program === 'sudo') {
-    let r = SUDO_CMD_RE.exec(text);
+    // negado ou senha errada: o comando NAO rodou. Fica so como "o que tentou"
+    // (sem via=sudo, que faria dele um comando executado na sessao de login)
+    const denied = SUDO_DENY_RE.exec(text);
+    const failed = denied ? null : SUDO_FAIL_RE.exec(text);
+    if (denied || failed) {
+      const tried = SUDO_TRIED_RE.exec(text)?.[1]?.trim();
+      Object.assign(ev, { user: (denied ?? failed)[1], cmd: tried ? tried.slice(0, 300) : null });
+      return void applyType(ev, denied ? 'auth.sudo_denied' : 'auth.sudo_fail', 'warning');
+    }
+    const r = SUDO_CMD_RE.exec(text);
     if (r) {
       Object.assign(ev, { user: r[1], tty: r[2], cwd: r[3], run_as: r[4], cmd: r[5].trim(), via: 'sudo' });
       const c = classifyCommand(ev.cmd);
       applyType(ev, c?.type ?? 'auth.sudo', c?.level ?? 'info');
       if (c && (c.type === 'persistence.account' || c.type === 'privesc.uid0_account')) ev.target_user = createdAccount(ev.cmd);
-      return;
     }
-    if ((r = SUDO_FAIL_RE.exec(text))) return void (Object.assign(ev, { user: r[1] }), applyType(ev, 'auth.sudo_fail', 'warning'));
-    if ((r = SUDO_DENY_RE.exec(text))) return void (Object.assign(ev, { user: r[1] }), applyType(ev, 'auth.sudo_denied', 'warning'));
     return;
   }
 
@@ -343,8 +419,8 @@ function normalizeSyslog(ev, m) {
       Object.assign(ev, { user: r[1], cmd: r[2].trim(), via: 'cron' });
       const c = classifyCommand(ev.cmd);
       // cron que baixa binario de fora ou abre shell e sinal; cron rotineiro
-      // ("run-parts /etc/cron.hourly") e o cron funcionando, nao persistencia
-      const strong = c && !['discovery.recon', 'persistence.cron', 'persistence.account'].includes(c.type);
+      // ("run-parts /etc/cron.hourly", backup com tar) e o cron funcionando
+      const strong = c && !['discovery.recon', 'persistence.cron', 'persistence.account', 'collection.archive', 'cred.file_read'].includes(c.type);
       applyType(ev, strong ? c.type : 'system.cron', strong ? c.level : 'info');
     }
     return;
