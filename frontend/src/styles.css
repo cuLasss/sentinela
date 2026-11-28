@@ -217,6 +217,55 @@ textarea {
   text-overflow: ellipsis;
   max-width: 34ch;
 }
+/* "Voltar" da analise aberta pelo teste ou pelo laboratorio: sempre a mao, no topo */
+.back-btn {
+  font-weight: 650;
+}
+.back-short {
+  display: none;
+}
+@media (max-width: 900px) {
+  .topbar.has-back .new-btn {
+    display: none;
+  }
+}
+@media (max-width: 640px) {
+  .back-long {
+    display: none;
+  }
+  .back-short {
+    display: inline;
+  }
+}
+/* celular: o topo inteiro cabe na largura (sem rolagem lateral, tema sem corte) */
+@media (max-width: 480px) {
+  .topbar-inner {
+    gap: 6px;
+  }
+  .topbar .btn {
+    padding: 0 10px;
+  }
+  .topbar .icon-btn {
+    width: 38px;
+    padding: 0;
+  }
+  .brand-word {
+    font-size: 13px;
+    letter-spacing: 0.1em;
+  }
+}
+/* com o "Voltar" no topo, o nome ao lado do escudo sai antes de apertar; abaixo de
+   360 px sai sempre (o escudo continua sendo a marca e o botao de inicio) */
+@media (max-width: 420px) {
+  .topbar.has-back .brand-word {
+    display: none;
+  }
+}
+@media (max-width: 359px) {
+  .brand-word {
+    display: none;
+  }
+}
 .brand {
   display: inline-flex;
   align-items: center;

@@ -64,36 +64,6 @@ export function useCountUp(to, { run = true, ms = 1600 } = {}) {
   return v;
 }
 
-/** Quanto do elemento (alto) ja passou pela tela: 0 no topo, 1 no fim. */
-export function useScrollProgress(ref, { enabled = true } = {}) {
-  const [p, setP] = useState(0);
-  useEffect(() => {
-    const el = ref.current;
-    if (!el || !enabled) return undefined;
-    let raf = 0;
-    const measure = () => {
-      raf = 0;
-      const r = el.getBoundingClientRect();
-      const total = r.height - window.innerHeight;
-      const x = total > 0 ? Math.min(1, Math.max(0, -r.top / total)) : 0;
-      // quantizado: rolar um pixel nao redesenha a secao inteira
-      setP(Math.round(x * 500) / 500);
-    };
-    const on = () => {
-      if (!raf) raf = requestAnimationFrame(measure);
-    };
-    measure();
-    window.addEventListener('scroll', on, { passive: true });
-    window.addEventListener('resize', on);
-    return () => {
-      window.removeEventListener('scroll', on);
-      window.removeEventListener('resize', on);
-      cancelAnimationFrame(raf);
-    };
-  }, [ref, enabled]);
-  return p;
-}
-
 /** Leva a uma secao sem mexer no endereco (o # e das rotas). */
 export function scrollToId(id) {
   const el = document.getElementById(id);

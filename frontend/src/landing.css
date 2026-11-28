@@ -868,28 +868,9 @@
   font-size: 13px;
 }
 
-/* ─────────────────────────────── 01 o barulho ─────────────────────────────── */
-.ld-funnel {
-  position: relative;
-  height: 240vh;
-}
-.ld-funnel.still {
-  height: auto;
-}
-.ld-funnel-sticky {
-  position: sticky;
-  top: 62px;
-  display: grid;
-  align-items: center;
-  min-height: calc(100vh - 62px);
-  min-height: calc(100svh - 62px);
-  padding-block: 28px;
-}
-.ld-funnel.still .ld-funnel-sticky {
-  position: static;
-  min-height: 0;
-  padding-block: 96px;
-}
+/* ─────────────────────────────── 02 em escala ───────────────────────────────
+   secao normal (nada de rolar para o numero andar): entrou na tela, a sequencia
+   roda sozinha; depois, cada etapa abre com um clique */
 .ld-funnel-grid {
   display: grid;
   grid-template-columns: minmax(0, 0.92fr) minmax(0, 1.08fr);
@@ -913,19 +894,51 @@
   color: var(--link);
   font-family: var(--mono);
   font-size: 1.02rem;
+  transition: opacity 0.2s;
+}
+/* no meio da descida o numero ainda nao e o da etapa: o rotulo espera */
+.ld-count.moving span {
+  opacity: 0.35;
 }
 .ld-bars {
   display: grid;
-  gap: 10px;
-  margin: 26px 0 0;
+  gap: 2px;
+  margin: 22px 0 0;
   padding: 0;
   list-style: none;
 }
 .ld-bars li {
-  display: grid;
-  gap: 5px;
   opacity: 0.38;
   transition: opacity 0.5s var(--ease);
+}
+.ld-bars button {
+  display: grid;
+  gap: 5px;
+  width: 100%;
+  padding: 7px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.ld-bars button:hover {
+  background: var(--surface-2);
+}
+.ld-bars li.on button {
+  background: color-mix(in srgb, var(--brand) 9%, transparent);
+}
+.ld-funnel-run {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  margin-top: 20px;
+}
+.ld-funnel-run .muted {
+  max-width: 34ch;
 }
 .ld-bars li.done,
 .ld-bars li.on {
@@ -953,8 +966,7 @@
     background 0.4s;
 }
 .ld-bars li.done .ld-bar::after,
-.ld-bars li.on .ld-bar::after,
-.ld-funnel.still .ld-bar::after {
+.ld-bars li.on .ld-bar::after {
   transform: scaleX(1);
 }
 .ld-bars li.on .ld-bar::after {
@@ -1054,6 +1066,7 @@
   opacity: 1;
   transform: none;
 }
+/* menos movimento pedido ao sistema: as quatro etapas ficam a vista, uma embaixo da outra */
 .ld-funnel.still .ld-steps {
   gap: 18px;
 }
@@ -1487,6 +1500,9 @@
 }
 .ld-way {
   display: grid;
+  /* coluna presa a largura do cartao: o comando longo rola dentro da caixa dele
+     (sem isso, a coluna crescia ate o comando inteiro e o "Copiar" sumia no celular) */
+  grid-template-columns: minmax(0, 1fr);
   align-content: start;
   gap: 10px;
   padding: 24px;
@@ -1522,6 +1538,7 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 10px;
+  min-width: 0;
   margin-top: 6px;
   padding: 10px 10px 10px 14px;
   border: 1px solid #1b2430;
@@ -1592,30 +1609,14 @@
     background: radial-gradient(ellipse 95% 62% at 50% 52%, color-mix(in srgb, var(--bg) 93%, transparent) 0%, color-mix(in srgb, var(--bg) 82%, transparent) 60%, color-mix(in srgb, var(--bg) 40%, transparent) 100%),
       linear-gradient(to bottom, color-mix(in srgb, var(--bg) 92%, transparent) 0%, transparent 14%, transparent 78%, var(--bg) 100%);
   }
-  .ld-funnel {
-    height: 220vh;
-  }
-  .ld-funnel-sticky {
-    padding-block: 14px;
-  }
-  .ld-funnel .ld-kicker {
-    margin-bottom: 8px;
-  }
-  .ld-funnel .ld-h2 {
-    font-size: 1.35rem;
-  }
   .ld-count {
-    margin-top: 10px;
+    margin-top: 14px;
   }
   .ld-count b {
-    font-size: 2.5rem;
+    font-size: 2.6rem;
   }
-  .ld-bars,
   .ld-tl.m-hide {
     display: none;
-  }
-  .ld-funnel.still .ld-bars {
-    display: grid;
   }
   .ld-tl {
     grid-template-columns: minmax(0, 1fr);
@@ -1648,36 +1649,6 @@
   }
   .ld-facts {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  }
-}
-
-/* celular baixinho (360x640): a etapa inteira cabe na tela fixa */
-@media (max-width: 760px) and (max-height: 760px) {
-  .ld-funnel .ld-kicker {
-    display: none;
-  }
-  .ld-funnel .ld-h2 {
-    font-size: 1.12rem;
-  }
-  .ld-count b {
-    font-size: 2.05rem;
-  }
-  .ld-count span {
-    font-size: 0.9rem;
-  }
-  .ld-term-bar {
-    padding: 6px 10px;
-  }
-  .ld-tl {
-    padding: 2px 10px;
-    font-size: 10.5px;
-  }
-  .ld-steps {
-    min-height: 6.4em;
-    margin-top: 8px;
-  }
-  .ld-step p {
-    font-size: 0.86rem;
   }
 }
 

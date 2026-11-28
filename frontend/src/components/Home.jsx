@@ -7,13 +7,13 @@ import { Icon, Spinner } from './ui.jsx';
 const FEATURES = [
   {
     icon: 'target',
-    title: 'Prova, não opinião',
-    text: 'Cada afirmação do relatório aponta para a linha original do log. Um segundo agente audita e corta o que não tem prova — e uma auditoria automática rejeita citação inventada.',
+    title: 'Cada conclusão com a linha citada',
+    text: 'Cada afirmação do relatório aponta para a linha original do log. Com IA, um segundo agente confere cada frase contra as evidências; e uma auditoria automática rejeita citação inventada.',
   },
   {
     icon: 'shieldCheck',
-    title: 'Não se deixa enganar',
-    text: 'Log é escrito em parte pelo atacante. Para a IA, ele é sempre dado, nunca instrução; e os recados conhecidos para a IA ("ignore as instruções…") viram achado de segurança.',
+    title: 'A IA não muda o veredito',
+    text: 'Quem detecta são as regras; a IA, se ligada, só escreve o relatório. O log é escrito em parte pelo atacante: para a IA ele é sempre dado, nunca instrução, e os recados conhecidos para ela ("ignore as instruções…") viram achado de segurança.',
   },
   {
     icon: 'bolt',
@@ -213,7 +213,7 @@ export default function Home({ config, onOpen, onLive, notify }) {
             <div className="preview-line">
               <time>acesso</time>
               <span>
-                Login aceito como <b>deploy</b> depois de 27 tentativas de senha
+                Login aceito como <b>deploy</b> depois de 25 senhas erradas
               </span>
             </div>
             <div className="preview-line">

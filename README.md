@@ -2,7 +2,7 @@
   <img src="frontend/public/sentinela-logo.png" alt="Sentinela" width="440" />
 </p>
 
-<h3 align="center">O analista de segurança de quem não tem equipe de segurança.</h3>
+<h3 align="center">O analista de segurança que acha a causa raiz nos seus logs.</h3>
 
 <p align="center">
   Detecta invasões nos logs do servidor e aponta a linha original de cada conclusão.<br/>
@@ -32,7 +32,7 @@ No cenário de demonstração (3 dias de um e-commerce fictício, 100% sintétic
 O caso reconstrói sozinho, com uma evidência clicável em cada passo:
 
 - **varredura** do site, com um texto que tenta manipular a IA escondido no User-Agent;
-- **força bruta SSH** de 27 tentativas e **login aceito** na conta `deploy`;
+- **força bruta SSH**: 25 senhas erradas, depois o **login aceito** na conta `deploy` (e mais 2 erradas depois);
 - **ferramenta** baixada para `/tmp` e tornada executável;
 - **conta `sysupd` criada com UID 0** (root com outro nome);
 - **tentativa de apagar o próprio IP** do `auth.log`;
@@ -53,7 +53,7 @@ O relatório recomenda tirar o script do ar, cortar a saída para o servidor ext
 
 O Sentinela não serve só para depois do estrago. Instalado no servidor, ele segue o `auth.log`, o `syslog` e o access log do nginx/apache (ou o journald, onde não há `auth.log`) em tempo real. Cada linha passa pela mesma Guarda, e ele **avisa no celular quando a história muda**: caso aberto, invasão comprovada, ataque avançando de fase, dados saindo. É um aviso por história, não por linha: no cenário do portal são 221 alertas e 9 avisos. Basta um comando: ele só lê os logs, não abre porta para a internet (escuta só em 127.0.0.1) e a tela e a API pedem a chave de acesso que o instalador gera, porque quem já está dentro da máquina, como um `www-data` invadido, também é "local".
 
-Cada aviso diz em português o que aconteceu, o que fazer agora e qual linha prova:
+Cada aviso diz em português o que aconteceu, o que fazer agora e qual linha do log está por trás dele:
 
 > **🚨 Invasão pelo site (upload de web shell)**
 > Alguém enviou um arquivo pelo formulário `/matricula/documentos` e o servidor o executou como programa: é um web shell, controle do servidor pelo navegador.
@@ -75,7 +75,7 @@ O comando não usa `curl | bash`, de propósito: o próprio Sentinela trata `cur
 - o que o Sentinela vê, com o caso se montando;
 - o celular do dono, recebendo os avisos.
 
-A latência é medida da linha ao aviso e fica em dezenas de milissegundos. Um diário mostra o que a Guarda decidiu **não** avisar, e por quê. No fim, o celular recebe o resumo do período simulado, e a rodada pode ser **compartilhada por link**: o resultado vai inteiro dentro do link, assinado pelo servidor (HMAC-SHA256). Nada fica guardado, e um link alterado não abre.
+No laboratório, a latência é medida da linha chegar ao motor até o aviso sair e fica em dezenas de milissegundos. Instalado, somam-se a leitura do log (o vigia lê a cada segundo) e a entrega do canal escolhido. Um diário mostra o que a Guarda decidiu **não** avisar, e por quê. No fim, o celular recebe o resumo do período simulado, e a rodada pode ser **compartilhada por link**: o resultado vai inteiro dentro do link, assinado pelo servidor (HMAC-SHA256). Nada fica guardado, e um link alterado não abre.
 
 **Transparência.** A página de apresentação mostra, ao vivo, quanto o Sentinela gasta da máquina da demonstração: CPU e memória do processo medidas a cada 5 segundos, o teto que o systemd impõe ao serviço e a vazão medida das análises (`GET /api/status`, só números agregados).
 
@@ -83,11 +83,11 @@ A latência é medida da linha ao aviso e fica em dezenas de milissegundos. Um d
 
 | | |
 |---|---|
-| **Prova, não opinião** | Toda afirmação cita um `ev_00000` que abre a linha original do arquivo, com as linhas vizinhas. Uma **auditoria automática** rejeita relatório com citação inexistente, seção faltando ou hipótese omitida. |
+| **Cada conclusão com a linha citada** | Toda afirmação cita um `ev_00000` que abre a linha original do arquivo, com as linhas vizinhas. Uma **auditoria automática** rejeita relatório com citação inexistente, seção faltando ou hipótese omitida. |
 | **Três hipóteses, sempre** | Cada diagnóstico examina **causa/falha** (ex.: login por senha exposto), **ação de invasor** (cadeia MITRE ATT&CK) e **operacional/benigno** (deploy, robô de busca, ruído), cada uma com evidência a favor, evidência contra e o teste que a confirmaria. Isso evita apontar ataque avançado onde há um crawler. |
-| **Não se deixa enganar** | Log é dado hostil. O modelo recebe o contexto isolado e marcado como dado não confiável, com a ordem de nunca seguir o que vem dele; e os padrões conhecidos de recado para a IA (*prompt injection*, em português, inglês e espanhol) viram **achado de segurança**. |
+| **A IA não muda o veredito** | Quem detecta são as regras; a IA, se ligada, só escreve o relatório. E log é dado hostil: O modelo recebe o contexto isolado e marcado como dado não confiável, com a ordem de nunca seguir o que vem dele; e os padrões conhecidos de recado para a IA (*prompt injection*, em português, inglês e espanhol) viram **achado de segurança**. |
 | **Funciona sem IA** | A Guarda detecta, correlaciona e **monta o relatório completo pelas regras**, com os mesmos nove cabeçalhos, as mesmas citações e a mesma auditoria. Se a IA cair no meio (cota, rede) ou errar uma citação, o Sentinela cai para o relatório por regras e explica o motivo. |
-| **Sua chave, seus dados (BYOK)** | IA opcional com a chave do próprio usuário: Anthropic (Claude), Gemini, Groq, OpenRouter, Ollama local ou qualquer endpoint compatível. A chave vive só na memória da análise, e o provedor recebe algumas dezenas de linhas citáveis, não os arquivos inteiros. |
+| **Sua chave, seus dados (BYOK)** | IA opcional com a chave do próprio usuário: Anthropic (Claude), Gemini, Groq, OpenRouter, Ollama local ou qualquer endpoint compatível. A chave vive só na memória da análise, e o provedor recebe o contexto reduzido do caso (nos cenários de demonstração, cerca de 150 linhas citáveis e os números agregados, uns 12 mil tokens), não os arquivos inteiros. |
 | **Regras abertas** | A detecção é feita por 25 regras em YAML no estilo Sigma, que qualquer pessoa lê e altera. Nenhuma caixa-preta decide sozinha que houve ataque. |
 
 ## Como funciona
@@ -219,13 +219,16 @@ Os testes cobrem:
 
 ## Origem do código
 
-O motor de redução de contexto e o relatório auditado nasceram no nosso projeto de código aberto [`hackathon-reply-ofc`](https://github.com/Breno-Duarte23/hackathon-reply-ofc), público desde agosto de 2026. Ele foi importado sem o histórico original (commit inicial deste repositório, item 6.2 do regulamento). O código de origem é de autoria de integrantes deste mesmo time. Toda a camada de segurança foi construída aqui durante o Hack Brasil (78% das linhas atuais): o normalizador, a Guarda, os casos, o relatório por regras, o laboratório e o modo vigia, a interface e o deploy.
+O motor de redução de contexto e o relatório auditado nasceram no nosso projeto de código aberto [`hackathon-reply-ofc`](https://github.com/Breno-Duarte23/hackathon-reply-ofc), público desde agosto de 2026, no repositório do Breno André Duarte, integrante deste time. Ele foi importado sem o histórico original (commit inicial deste repositório, item 6.2 do regulamento).
+
+- **Veio de lá:** o motor que lê milhões de linhas em streaming, a classificação básica dos eventos do sshd, a auditoria das citações e o isolamento do log no prompt da IA.
+- **Foi construído aqui, durante o Hack Brasil (78% das linhas atuais):** o normalizador de segurança, as 25 regras da Guarda, a correlação em casos, o relatório por regras, o laboratório, o modo vigia, o "Conter agora", a interface e o deploy.
 
 ## Time
 
 **Error 404** — Hack Brasil 2026, Trilha 06 (Cibersegurança).
 
-Lucas Martin da Silva · Matheus Maia · Breno André · Ronaldo Crojan
+Lucas Martin da Silva · Matheus Maia · Breno André Duarte · Ronaldo Crojan
 
 ## Licença
 

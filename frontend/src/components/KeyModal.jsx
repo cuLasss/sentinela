@@ -155,7 +155,7 @@ export default function KeyModal({ id, config, current, hasKey, onClose, onSaved
                 <div className="notice" style={{ '--c': 'var(--low)', '--cs': 'var(--low-soft)' }}>
                   <Icon name="lock" />
                   <span className="small">
-                    O que vai para o provedor é o <b>contexto reduzido</b> do caso (algumas dezenas de linhas citáveis), não os seus arquivos inteiros. Tudo o que vem do log é marcado como dado não confiável.
+                    O que vai para o provedor é o <b>contexto reduzido</b> do caso (nos cenários de demonstração, cerca de 150 linhas citáveis e os números agregados, uns 12 mil tokens), não os seus arquivos inteiros. Tudo o que vem do log é marcado como dado não confiável.
                   </span>
                 </div>
 

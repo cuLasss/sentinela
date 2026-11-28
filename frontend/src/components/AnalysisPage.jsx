@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import * as api from '../lib/api.js';
 import { bytes, duration, n } from '../lib/format.js';
+import { useKept } from '../lib/keep.js';
 import { Empty, Icon } from './ui.jsx';
 import Workspace from './Workspace.jsx';
 
@@ -91,17 +92,20 @@ function Processing({ a }) {
   );
 }
 
-export default function AnalysisPage({ id, config, onHome, notify, onTitle }) {
-  const [a, setA] = useState(null);
-  const [ov, setOv] = useState(null);
+export default function AnalysisPage({ id, config, onHome, homeLabel, notify, onTitle }) {
+  // a ultima foto da analise fica guardada: quem volta para ela ve a pagina na hora
+  // (e na mesma altura), enquanto a foto nova chega por tras
+  const [a, setA] = useKept(`analise:${id}:estado`, null);
+  const [ov, setOv] = useKept(`analise:${id}:visao`, null);
   const [err, setErr] = useState(null);
   const [retrying, setRetrying] = useState(false);
+  const cached = useRef(Boolean(ov));
 
   useEffect(() => {
     let stop = false;
     let timer;
     let failures = 0;
-    let shown = false; // ja ha uma foto na tela: erro passageiro nao a apaga
+    let shown = cached.current; // ja ha uma foto na tela: erro passageiro nao a apaga
     const tick = async () => {
       try {
         const cur = await api.getAnalysis(id);
@@ -151,7 +155,7 @@ export default function AnalysisPage({ id, config, onHome, notify, onTitle }) {
               : 'Análises ficam só na memória do servidor e expiram depois de um tempo sem uso.'}
             <div style={{ marginTop: 14 }}>
               <button type="button" className="btn btn-primary" onClick={onHome}>
-                <Icon name="back" /> {err.kind === 'falha' ? 'Tentar outros arquivos' : 'Voltar ao início'}
+                <Icon name="back" /> {homeLabel ?? (err.kind === 'falha' ? 'Tentar outros arquivos' : 'Voltar ao início')}
               </button>
             </div>
           </Empty>

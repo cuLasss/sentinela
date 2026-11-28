@@ -2,6 +2,7 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import qrcode from 'qrcode-generator';
 import * as api from '../lib/api.js';
 import { n, hms, dm, STAGES, VERDICT } from '../lib/format.js';
+import { createStore, useKept, useStore } from '../lib/keep.js';
 import { Icon, Mark, Sev, Spinner, Ev } from './ui.jsx';
 import { CaseCard } from './CaseView.jsx';
 import EvidenceDrawer from './EvidenceDrawer.jsx';
@@ -128,7 +129,7 @@ const Notification = memo(function Notification({ msg, fresh, onEvidence }) {
           <span>no modo vigia, chega toda segunda às 9h</span>
         ) : (
           <>
-            {msg.latency_ms !== null && msg.latency_ms !== undefined ? <span>↳ {n(msg.latency_ms)} ms depois da linha chegar</span> : <span>prova:</span>}
+            {msg.latency_ms !== null && msg.latency_ms !== undefined ? <span>↳ {n(msg.latency_ms)} ms depois da linha chegar</span> : <span>evidência:</span>}
             {(msg.proof?.length ? msg.proof.map((p) => p.id) : msg.evidence).slice(0, 2).map((id) => (
               <Ev key={id} id={id} onOpen={onEvidence} />
             ))}
@@ -177,7 +178,7 @@ const Phone = memo(function Phone({ notices, clock, alerts, onEvidence }) {
  * DENTRO do link. Nada fica guardado; link alterado nao abre.
  */
 function ShareResult({ labId, notify }) {
-  const [link, setLink] = useState(null);
+  const [link, setLink] = useKept(`lab:${labId}:link`, null);
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState(false);
   const copy = async (url) => {
@@ -259,7 +260,7 @@ function QrCode({ text, size = 156 }) {
  * no navegador) passa a receber os avisos deste laboratorio de verdade.
  */
 function PhoneLink({ labId, notify }) {
-  const [phone, setPhone] = useState(null);
+  const [phone, setPhone] = useKept(`lab:${labId}:celular`, null);
   const [busy, setBusy] = useState(false);
   if (!labId) return null;
   const connect = async () => {
@@ -320,97 +321,187 @@ const Diary = memo(function Diary({ notes }) {
   );
 });
 
+/*
+ * A SESSAO do laboratorio vive fora da tela: abrir o caso (ou qualquer outra pagina
+ * do site) e voltar nao recomeca a simulacao.
+ *  - Saindo no meio, ela pausa e a conexao continua aberta (o servidor nao a da por
+ *    abandonada); voltando, continua de onde parou.
+ *  - Longe por mais de AWAY_MS, ela e encerrada: a vaga volta para os outros
+ *    visitantes (o servidor tem poucas) e quem voltar comeca uma nova.
+ *  - Fechar a aba, trocar de cenario, "Recomeçar" ou "Rodar de novo" encerram na hora.
+ *    Terminada, o servidor guarda a analise: o relatorio daquela rodada continua abrindo.
+ */
+const AWAY_MS = 3 * 60_000;
+// o servidor encerra a rodada aos 10 min de vida (pausada tambem conta): voltando
+// depois de 7, uma rodada nova e melhor do que ver o fim pelo limite
+const NEAR_CAP_MS = 7 * 60_000;
+// terminada, o servidor guarda a rodada por 10 min (o link de compartilhar depende
+// dela): voltando depois de 9, comeca outra em vez de mostrar uma que ja expirou
+const ENDED_KEEP_MS = 9 * 60_000;
+const blank = (scenario) => ({ scenario, lab: null, lines: [], view: null, notices: [], notes: [], counters: null, error: null });
+const lab$ = createStore(() => blank(SCENARIOS[0].id));
+const S = { id: null, es: null, gen: 0, views: 0, opening: false, autoPaused: false, away: null, startedAt: 0, endedAt: 0, stopping: Promise.resolve() };
+
+function reduceMsg(s, m) {
+  let x = s;
+  if (m.lab) x = { ...x, lab: m.lab };
+  if (m.contadores) x = { ...x, counters: m.contadores };
+  if (m.type === 'estado') x = { ...x, lines: (m.linhas ?? []).slice(-MAX_LINES), view: m.view ?? null, notices: m.avisos ?? [], notes: m.notas ?? [], error: null };
+  else if (m.type === 'tick' || m.type === 'fim') {
+    if (m.linhas?.length) x = { ...x, lines: [...x.lines, ...m.linhas].slice(-MAX_LINES) };
+  } else if (m.type === 'caso') x = { ...x, view: m.view };
+  else if (m.type === 'aviso') x = { ...x, notices: [...x.notices, m.aviso] };
+  else if (m.type === 'nota') {
+    // nota com o mesmo id e a mesma nota que mudou (o ruido que entrou no caso)
+    const i = x.notes.findIndex((nt) => nt.id && nt.id === m.nota.id);
+    x = { ...x, notes: i < 0 ? [...x.notes, m.nota].slice(-40) : x.notes.map((nt, j) => (j === i ? m.nota : nt)) };
+  }
+  return x;
+}
+
+/** Encerra a rodada atual no servidor e esquece dela (pedidos ainda no ar viram letra morta). */
+function release() {
+  S.gen += 1;
+  S.es?.close();
+  S.es = null;
+  clearTimeout(S.away);
+  S.away = null;
+  S.autoPaused = false;
+  S.opening = false;
+  if (S.id) {
+    S.stopping = api.endLab(S.id);
+    S.id = null;
+  }
+}
+
+function connect(id, gen) {
+  const es = new EventSource(api.labStreamUrl(id));
+  S.es = es;
+  es.onmessage = (e) => {
+    if (gen !== S.gen) return es.close();
+    const m = JSON.parse(e.data);
+    lab$.set((s) => reduceMsg(s, m));
+    // terminado (inclusive para quem reconectou depois do fim): sem reconexao automatica
+    if (m.lab?.state === 'fim') {
+      es.close();
+      if (S.es === es) S.es = null;
+      clearTimeout(S.away);
+      S.endedAt ||= Date.now();
+    }
+  };
+  es.onerror = () => {
+    if (gen !== S.gen) return es.close();
+    // o navegador reconecta sozinho; fechado de vez = o laboratorio sumiu do servidor
+    if (es.readyState === EventSource.CLOSED) lab$.set((s) => (s.lab?.state === 'fim' ? s : { ...s, error: 'A conexão com o laboratório caiu. Tente de novo para assistir.' }));
+  };
+}
+
+/** Rodada nova (a anterior e encerrada antes: a cota e de 2 por visitante). */
+async function open(scenario) {
+  release();
+  const gen = S.gen;
+  S.opening = true;
+  lab$.set(blank(scenario));
+  await S.stopping;
+  if (gen !== S.gen) return;
+  let l;
+  try {
+    l = await api.startLab(scenario);
+  } catch (err) {
+    if (gen !== S.gen) return;
+    S.opening = false;
+    lab$.set((s) => ({ ...s, error: err.message }));
+    return;
+  }
+  if (gen !== S.gen) {
+    api.endLab(l.id); // trocou de cenario enquanto o servidor preparava: libera a vaga
+    return;
+  }
+  S.opening = false;
+  S.id = l.id;
+  S.startedAt = Date.now();
+  S.endedAt = 0;
+  lab$.set((s) => ({ ...s, lab: l }));
+  connect(l.id, gen);
+  if (!S.views) leave(); // a pessoa saiu enquanto abria: ja fica pausado
+}
+
+/** A tela saiu (outra pagina do site): pausa e comeca a contar o tempo longe. */
+function leave() {
+  const st = lab$.get();
+  if (!S.id || st.lab?.state === 'fim') return;
+  if (st.lab?.state === 'tocando') {
+    S.autoPaused = true;
+    api.labControl(S.id, { acao: 'pausar' }).catch(() => {});
+  }
+  clearTimeout(S.away);
+  S.away = setTimeout(() => {
+    const { scenario } = lab$.get();
+    release();
+    lab$.set(blank(scenario));
+  }, AWAY_MS);
+}
+
+/** A tela voltou: continua de onde parou; sem rodada nenhuma, comeca uma. */
+function enter() {
+  clearTimeout(S.away);
+  S.away = null;
+  const st = lab$.get();
+  if (!S.id && !S.opening) {
+    // com erro na tela: fica como estava, com "Tentar de novo"
+    if (st.error) return;
+    open(st.scenario);
+    return;
+  }
+  // terminada ha pouco: fica como estava, com "Rodar de novo"; ha muito, recomeca
+  if (st.lab?.state === 'fim') {
+    if (S.endedAt && Date.now() - S.endedAt > ENDED_KEEP_MS) open(st.scenario);
+    return;
+  }
+  if (S.autoPaused && S.id) {
+    if (Date.now() - S.startedAt > NEAR_CAP_MS) {
+      open(st.scenario);
+      return;
+    }
+    S.autoPaused = false;
+    api.labControl(S.id, { acao: 'tocar' }).catch(() => {});
+  }
+}
+
+if (typeof window !== 'undefined') {
+  // fechar a aba (ou recarregar) libera a maquina na hora
+  window.addEventListener('pagehide', () => {
+    if (S.id && lab$.get().lab?.state !== 'fim') api.endLab(S.id);
+  });
+  // pagina devolvida pelo cache do navegador: aquela rodada ja foi encerrada
+  window.addEventListener('pageshow', (e) => {
+    if (!e.persisted || !S.id || lab$.get().lab?.state === 'fim') return;
+    const { scenario } = lab$.get();
+    S.id = null;
+    release();
+    lab$.set(blank(scenario));
+    if (S.views) open(scenario);
+  });
+}
+
 export default function LabView({ onOpen, notify }) {
-  const [scenario, setScenario] = useState(SCENARIOS[0].id);
-  const [run, setRun] = useState(0);
-  const [lab, setLab] = useState(null);
-  const [lines, setLines] = useState([]);
-  const [view, setView] = useState(null);
-  const [notices, setNotices] = useState([]);
-  const [notes, setNotes] = useState([]);
-  const [counters, setCounters] = useState(null);
-  const [error, setError] = useState(null);
+  const { scenario, lab, lines, view, notices, notes, counters, error } = useStore(lab$);
   const [evidence, setEvidence] = useState(null);
   const labId = lab?.id;
   const titleRef = useRef(null);
   const endRef = useRef(null);
   const phoneRef = useRef(null);
   const [peek, setPeek] = useState(null);
-  // o encerramento do laboratorio anterior sai antes do pedido do proximo (cota de 2 por visitante)
-  const stopping = useRef(Promise.resolve());
 
+  // a tela conta como "alguem olhando": sair pausa, voltar continua
   useEffect(() => {
-    let es = null;
-    let closed = false;
-    let started = null; // id do laboratorio desta rodada, quando o servidor responder
-    setLab(null);
-    setLines([]);
-    setView(null);
-    setNotices([]);
-    setNotes([]);
-    setCounters(null);
-    setError(null);
-    const append = (more) => more?.length && setLines((cur) => [...cur, ...more].slice(-MAX_LINES));
-    // sair da tela (ou trocar de cenario) libera a maquina na hora; terminado, o
-    // servidor mantem a analise (o relatorio daquele laboratorio continua abrindo)
-    const release = () => {
-      if (started) stopping.current = api.endLab(started);
-    };
-    window.addEventListener('pagehide', release);
-    // adiado um instante: no modo estrito do React o efeito monta, desmonta e monta
-    // de novo — sem isso, cada visita abriria dois laboratorios
-    const timer = setTimeout(async () => {
-      await stopping.current;
-      if (closed) return;
-      let l;
-      try {
-        l = await api.startLab(scenario);
-      } catch (err) {
-        if (!closed) setError(err.message);
-        return;
-      }
-      started = l.id;
-      if (closed) return release();
-      setLab(l);
-      es = new EventSource(api.labStreamUrl(l.id));
-      es.onmessage = (e) => {
-        const m = JSON.parse(e.data);
-        if (m.lab) setLab(m.lab);
-        if (m.contadores) setCounters(m.contadores);
-        if (m.type === 'estado') {
-          setLines((m.linhas ?? []).slice(-MAX_LINES));
-          setView(m.view ?? null);
-          setNotices(m.avisos ?? []);
-          setNotes(m.notas ?? []);
-        } else if (m.type === 'tick') append(m.linhas);
-        else if (m.type === 'caso') setView(m.view);
-        else if (m.type === 'aviso') setNotices((cur) => [...cur, m.aviso]);
-        else if (m.type === 'nota')
-          setNotes((cur) => {
-            // nota com o mesmo id e a mesma nota que mudou (o ruido que entrou no caso)
-            const i = cur.findIndex((x) => x.id && x.id === m.nota.id);
-            if (i < 0) return [...cur, m.nota].slice(-40);
-            const copy = [...cur];
-            copy[i] = m.nota;
-            return copy;
-          });
-        else if (m.type === 'fim') append(m.linhas);
-        // terminado (inclusive para quem reconectou depois do fim): sem reconexao automatica
-        if (m.lab?.state === 'fim') es.close();
-      };
-      es.onerror = () => {
-        // o navegador reconecta sozinho; fechado de vez = o laboratorio acabou
-        if (es.readyState === EventSource.CLOSED && !closed) setError('A conexão com o laboratório caiu. Recarregue para assistir de novo.');
-      };
-    }, 0);
+    S.views += 1;
+    enter();
     return () => {
-      closed = true;
-      clearTimeout(timer);
-      window.removeEventListener('pagehide', release);
-      es?.close();
-      release();
+      S.views -= 1;
+      if (!S.views) leave();
     };
-  }, [scenario, run]);
+  }, []);
 
   // o estado novo chega pelo proprio fluxo (evento "controle"): a resposta do POST
   // poderia ser mais velha que o ultimo tick e fazer a tela voltar no tempo
@@ -422,7 +513,7 @@ export default function LabView({ onOpen, notify }) {
     [labId, notify],
   );
   const again = useCallback(() => {
-    setRun((r) => r + 1);
+    open(lab$.get().scenario);
     // o botao clicado some com a rodada nova: o foco vai para o titulo, nao para o nada
     requestAnimationFrame(() => titleRef.current?.focus());
   }, []);
@@ -430,12 +521,16 @@ export default function LabView({ onOpen, notify }) {
   const c = view?.cases?.[0] ?? null;
   const verdict = view ? VERDICT[view.assessment.verdict] : null;
   const ended = lab?.state === 'fim';
-  // tela estreita: o celular do dono fica la embaixo. Aviso novo com ele fora da
-  // vista vira uma faixa curta com atalho (some sozinha em 6 s)
+  // tela estreita: o celular do dono fica la embaixo. Aviso NOVO com ele fora da
+  // vista vira uma faixa curta com atalho (some sozinha em 6 s). Quem volta de
+  // outra pagina nao recebe faixa pelos avisos que ja estavam la
+  const seenNotices = useRef(notices.length);
   useEffect(() => {
+    const before = seenNotices.current;
+    seenNotices.current = notices.length;
     const last = notices.at(-1);
     const el = phoneRef.current;
-    if (!last || last.kind === 'resumo' || !el || window.innerWidth > 860) return undefined;
+    if (notices.length <= before || !last || last.kind === 'resumo' || !el || window.innerWidth > 860) return undefined;
     const r = el.getBoundingClientRect();
     if (r.top < window.innerHeight && r.bottom > 0) return undefined;
     setPeek(last);
@@ -443,10 +538,14 @@ export default function LabView({ onOpen, notify }) {
     return () => clearTimeout(t);
   }, [notices]);
 
-  // terminou: o resultado e o proximo passo sobem para a vista (o caso e o
-  // celular ficam abaixo, para quem quiser rever)
+  // acabou de terminar: o resultado e o proximo passo sobem para a vista (o caso e
+  // o celular ficam abaixo, para quem quiser rever). Voltando com ele ja terminado,
+  // a pagina fica onde a pessoa estava
+  const wasEnded = useRef(ended);
   useEffect(() => {
-    if (!ended || !endRef.current) return;
+    const before = wasEnded.current;
+    wasEnded.current = ended;
+    if (!ended || before || !endRef.current) return;
     const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
     endRef.current.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'center' });
   }, [ended]);
@@ -476,7 +575,7 @@ export default function LabView({ onOpen, notify }) {
         </div>
         <div className="lab-pick" role="group" aria-label="Cenário">
           {SCENARIOS.map((s) => (
-            <button key={s.id} type="button" aria-pressed={scenario === s.id} className={`lab-option${scenario === s.id ? ' on' : ''}`} onClick={() => scenario !== s.id && setScenario(s.id)}>
+            <button key={s.id} type="button" aria-pressed={scenario === s.id} className={`lab-option${scenario === s.id ? ' on' : ''}`} onClick={() => scenario !== s.id && open(s.id)}>
               <b>{s.title}</b>
               <span className="small">{s.text}</span>
             </button>
@@ -522,6 +621,12 @@ export default function LabView({ onOpen, notify }) {
           <button type="button" className="btn btn-ghost" onClick={() => control({ acao: 'fim' })} disabled={!labId || ended}>
             Pular para o fim
           </button>
+          {/* a rodada continua de onde parou quando a pessoa volta: daqui ela recomeca do zero */}
+          {!ended && (
+            <button type="button" className="btn btn-ghost" onClick={again} disabled={!labId}>
+              Recomeçar
+            </button>
+          )}
         </div>
       </section>
 

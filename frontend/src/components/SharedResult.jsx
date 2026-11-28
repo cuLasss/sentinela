@@ -141,7 +141,7 @@ export default function SharedResult({ token, onLive, onHome }) {
                 <p>{a.texto}</p>
                 <span className="muted small">
                   {a.latencia_ms !== null && a.latencia_ms !== undefined ? `↳ ${n(a.latencia_ms)} ms depois da linha chegar · ` : ''}
-                  prova:{' '}
+                  evidência:{' '}
                   {a.prova.map((p) => (
                     <code key={p.id} className="tag" title={`${p.id} no cenário sintético`}>
                       {p.ref}

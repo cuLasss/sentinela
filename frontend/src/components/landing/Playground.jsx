@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import * as api from '../../lib/api.js';
+import { useKept } from '../../lib/keep.js';
 import { n, VERDICT, STAGE_LABEL } from '../../lib/format.js';
 import { Icon, Sev, Spinner } from '../ui.jsx';
 import { EXAMPLES } from './examples.js';
@@ -17,25 +18,40 @@ const MAX_CHARS = 200_000;
 const uniq = (xs) => [...new Set(xs)];
 
 export default function Playground({ onOpen, notify }) {
-  const [exId, setExId] = useState(EXAMPLES[0].id);
-  const [text, setText] = useState(EXAMPLES[0].text);
-  const [state, setState] = useState('idle'); // idle | running | done | error
-  const [res, setRes] = useState(null);
-  const [error, setError] = useState(null);
-  const [hl, setHl] = useState(null);
-  const [scroll, setScroll] = useState(0);
+  // tudo guardado na memoria da aba: abrir a analise completa e voltar encontra o
+  // texto, o resultado e a linha destacada onde estavam (sem analisar de novo)
+  const [exId, setExId] = useKept('teste:exemplo', EXAMPLES[0].id);
+  const [text, setText] = useKept('teste:texto', EXAMPLES[0].text);
+  const [state, setState] = useKept('teste:estado', 'idle'); // idle | running | done | error
+  const [res, setRes] = useKept('teste:resultado', null);
+  const [error, setError] = useKept('teste:erro', null);
+  const [hl, setHl] = useKept('teste:linha', null);
+  const [scroll, setScroll] = useKept('teste:rolagem', 0);
   const area = useRef(null);
   const gutter = useRef(null);
   const out = useRef(null);
   const editor = useRef(null);
+  // voltou para a pagina: o editor rola ate onde estava (o destaque depende disso).
+  // So ao montar: depois, quem manda e a rolagem do proprio editor
+  useLayoutEffect(() => {
+    if (area.current) area.current.scrollTop = scroll;
+    if (gutter.current) gutter.current.scrollTop = scroll;
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   // no celular o resultado fica abaixo do editor: ele sobe para a vista quando chega
+  // (so quando acabou de chegar; voltando de outra pagina, a pessoa fica onde estava)
+  const prevState = useRef(state);
   useEffect(() => {
-    if (state !== 'done' || !out.current) return;
+    const was = prevState.current;
+    prevState.current = state;
+    if (state !== 'done' || was !== 'running' || !out.current) return;
     const r = out.current.getBoundingClientRect();
     if (r.top > window.innerHeight * 0.75 || r.top < 0) out.current.scrollIntoView({ behavior: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
   }, [state]);
   const lines = useMemo(() => text.split('\n'), [text]);
   const example = EXAMPLES.find((e) => e.id === exId);
+  // editou o exemplo (ou colou outro log): o botao dele deixa de aparecer marcado
+  // e volta a servir para restaurar o texto original
+  const edited = !example || text !== example.text;
   const stale = res && res.text !== text;
 
   const pick = (ex) => {
@@ -45,7 +61,9 @@ export default function Playground({ onOpen, notify }) {
     setHl(null);
     setState('idle');
     setError(null);
+    setScroll(0);
     if (area.current) area.current.scrollTop = 0;
+    if (gutter.current) gutter.current.scrollTop = 0;
   };
 
   const run = async () => {
@@ -96,11 +114,14 @@ export default function Playground({ onOpen, notify }) {
     <div className="pg">
       <div className="pg-in">
         <div className="pg-examples" role="group" aria-label="Exemplos prontos">
-          {EXAMPLES.map((ex) => (
-            <button key={ex.id} type="button" className={`pg-ex${ex.id === exId ? ' on' : ''}`} aria-pressed={ex.id === exId} onClick={() => ex.id !== exId && pick(ex)}>
-              {ex.label}
-            </button>
-          ))}
+          {EXAMPLES.map((ex) => {
+            const on = ex.id === exId && !edited;
+            return (
+              <button key={ex.id} type="button" className={`pg-ex${on ? ' on' : ''}`} aria-pressed={on} onClick={() => !on && pick(ex)} title={ex.id === exId && edited ? 'Voltar ao texto original deste exemplo' : undefined}>
+                {ex.label}
+              </button>
+            );
+          })}
         </div>
         <div className="pg-editor" ref={editor} style={{ '--lh': `${LH}px` }}>
           <div className="pg-gutter" ref={gutter} aria-hidden="true">
@@ -137,7 +158,7 @@ export default function Playground({ onOpen, notify }) {
           </span>
         </div>
         {/* a dica fala do exemplo: some quando o texto ja e outro */}
-        {example?.tip && text === example.text && <p className="pg-tip">{example.tip}</p>}
+        {example?.tip && !edited && <p className="pg-tip">{example.tip}</p>}
       </div>
 
       <div className="pg-out" ref={out} aria-live="polite" aria-busy={state === 'running'}>

@@ -186,12 +186,22 @@ export default function ReportView({ id, hasKey, provider, state, setState, auto
     [id, hasKey, setState, flush],
   );
 
-  useEffect(() => () => clearInterval(flusher.current), []);
+  // sem limpar o "flusher" ao sair da tela: o relatorio continua chegando para o
+  // estado guardado da analise (quem voltar encontra o texto em dia); ele para
+  // sozinho quando o fluxo termina.
+  // O pedido automatico ("Gerar relatório" no topo) dispara UMA vez: o estado do
+  // relatorio redesenha a tela antes de o pedido ser apagado, e sem a trava cada
+  // redesenho pediria outro relatorio
+  const autoFired = useRef(false);
   useEffect(() => {
-    if (autoStart) {
-      onAutoStarted();
-      start('auto');
+    if (!autoStart) {
+      autoFired.current = false;
+      return;
     }
+    if (autoFired.current) return;
+    autoFired.current = true;
+    onAutoStarted();
+    start('auto');
   }, [autoStart, onAutoStarted, start]);
 
   const goto = (sid) => {

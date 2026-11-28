@@ -24,7 +24,9 @@ os cenários são sintéticos de propósito).
 - **Modo demonstração.** Coleta via SSH, leitura de pasta do servidor e modo vigia ficam
   desligados; envio limitado a 50 MB; limites por visitante em análise, laboratório e IA.
 - **Navegador.** CSP só com a própria origem (nenhum script de terceiro, nenhum rastreador),
-  `frame-ancestors 'none'`, `no-referrer`, `nosniff`, HSTS.
+  `frame-ancestors 'none'`, `nosniff`, HSTS. O app envia `Referrer-Policy: no-referrer`;
+  na demonstração pública, a borda da Cloudflare troca por `same-origin`, que também não
+  manda o endereço da página para outros sites.
 - **Seus dados.** O arquivo enviado vai para a pasta temporária privada do serviço e é
   apagado com a análise (até 30 minutos sem uso). A chave de IA fica só na memória. O link
   de resultado carrega o resultado dentro dele, assinado: o servidor não guarda nada.

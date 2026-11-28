@@ -1,5 +1,6 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { n, when, span, STAGES, VERDICT } from '../lib/format.js';
+import { useKept } from '../lib/keep.js';
 import { Icon, Sev } from './ui.jsx';
 import CaseView from './CaseView.jsx';
 import AlertsView from './AlertsView.jsx';
@@ -111,11 +112,14 @@ const TABS = [
 ];
 
 export default function Workspace({ analysis, overview, config, notify, onAnalysis }) {
-  const [tab, setTab] = useState('caso');
+  // aba, relatorio e conversa ficam guardados por analise: trocar de pagina e voltar
+  // nao gera o relatorio de novo (nem gasta a chave de IA de novo)
+  const key = overview.id;
+  const [tab, setTab] = useKept(`analise:${key}:aba`, 'caso');
   const [evidence, setEvidence] = useState(null);
   const [keyOpen, setKeyOpen] = useState(false);
-  const [report, setReport] = useState({ status: 'idle' });
-  const [chat, setChat] = useState([]);
+  const [report, setReport] = useKept(`analise:${key}:relatorio`, { status: 'idle' });
+  const [chat, setChat] = useKept(`analise:${key}:conversa`, []);
   const [autoReport, setAutoReport] = useState(false);
   const tabRefs = useRef({});
 
@@ -143,6 +147,7 @@ export default function Workspace({ analysis, overview, config, notify, onAnalys
     setTab('relatorio');
     if (report.status === 'idle') setAutoReport(true);
   };
+  const autoStarted = useCallback(() => setAutoReport(false), []);
 
   return (
     <div className="container page">
@@ -213,7 +218,7 @@ export default function Workspace({ analysis, overview, config, notify, onAnalys
                 state={report}
                 setState={setReport}
                 autoStart={autoReport}
-                onAutoStarted={() => setAutoReport(false)}
+                onAutoStarted={autoStarted}
                 onEvidence={openEvidence}
                 onConnect={() => setKeyOpen(true)}
                 notify={notify}

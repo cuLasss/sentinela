@@ -1,4 +1,5 @@
-import { Component, lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { Component, lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import * as api from './lib/api.js';
 import { Brand, Icon, Spinner } from './components/ui.jsx';
 import Landing from './components/landing/Landing.jsx';
@@ -27,6 +28,21 @@ const parseHash = () => {
 };
 
 const HASH = { inicio: '/', ferramenta: '/analisar', lab: '/ao-vivo', sobre: '/sobre' };
+const hashOf = (r) => `#${r.view === 'analise' ? `/analise/${r.id}` : HASH[r.view] ?? '/'}`;
+const routeKey = (r) => `${r.view}:${r.id ?? r.token ?? ''}`;
+
+/**
+ * Volta ao ponto onde a pessoa estava. A pagina pode ainda estar crescendo (conteudo
+ * chegando), entao tenta por alguns quadros ate alcancar a altura guardada.
+ */
+function scrollBackTo(y) {
+  let tries = 0;
+  const step = () => {
+    window.scrollTo(0, y);
+    if (Math.abs(window.scrollY - y) > 2 && ++tries < 30) requestAnimationFrame(step);
+  };
+  step();
+}
 const TITLE = {
   inicio: 'Sentinela — descubra se o seu servidor foi invadido',
   sobre: 'Sentinela — descubra se o seu servidor foi invadido',
@@ -163,14 +179,38 @@ export default function App() {
   const [toast, setToast] = useState(null);
   const [title, setTitle] = useState(null);
   const [mustEnter, setMustEnter] = useState(false);
+  // de onde a analise aberta veio (o teste, o laboratorio): vira o "Voltar" do topo
+  const [back, setBack] = useState(null);
+  const routeRef = useRef(route);
+  routeRef.current = route;
+  // a altura de cada pagina quando a pessoa saiu dela: voltar (pelo botao do site ou
+  // pelo do navegador) devolve ao mesmo ponto; ir para uma pagina nova comeca no topo
+  const scrolls = useRef(new Map());
+  const pendingY = useRef(null);
+  // os hashchange que o proprio go() vai causar (chegam depois, um por troca)
+  const ownHashes = useRef(new Set());
 
   useEffect(() => {
     // so endereco de rota ("#/...") muda de pagina; ancora dentro da pagina
     // ("#conteudo", o atalho de teclado) nao pode tirar ninguem do laboratorio
-    const on = () => {
+    const on = (e) => {
       const h = window.location.hash;
       if (h && h !== '#' && !h.startsWith('#/')) return;
-      setRoute(parseHash());
+      let arrived = h;
+      try {
+        arrived = new URL(e.newURL).hash;
+      } catch {
+        /* sem newURL: vale o endereco atual */
+      }
+      if (ownHashes.current.delete(arrived)) return;
+      // voltar/avancar do navegador: guarda a altura de onde sai, devolve a de onde volta
+      const cur = routeRef.current;
+      const next = parseHash();
+      if (routeKey(next) === routeKey(cur)) return;
+      scrolls.current.set(routeKey(cur), window.scrollY);
+      pendingY.current = scrolls.current.get(routeKey(next)) ?? 0;
+      // a pagina nova monta ja, para a rolagem acertar antes do proximo quadro
+      flushSync(() => setRoute(next));
     };
     window.addEventListener('hashchange', on);
     const enter = () => setMustEnter(true);
@@ -219,11 +259,44 @@ export default function App() {
     return () => clearTimeout(t);
   }, [toast]);
 
-  const go = useCallback((next) => {
-    window.location.hash = next.view === 'analise' ? `/analise/${next.id}` : HASH[next.view] ?? '/';
+  /**
+   * Troca de pagina. `restore`: volta para a altura em que a pessoa estava naquela
+   * pagina (o "Voltar"); sem ele, a pagina nova comeca no topo. `from`: a analise
+   * aberta ganha um "Voltar" para a origem (rotulo e destino).
+   */
+  const go = useCallback((next, { restore = false, from = null } = {}) => {
+    scrolls.current.set(routeKey(routeRef.current), window.scrollY);
+    const hash = hashOf(next);
+    if (window.location.hash !== hash) {
+      ownHashes.current.add(hash);
+      setTimeout(() => ownHashes.current.delete(hash), 1_000); // o evento chega antes disso
+      window.location.hash = hash.slice(1);
+      // a entrada nova da historia fica sabendo que a anterior e a origem: o "Voltar"
+      // do site vira o voltar do navegador (sem empilhar mais uma entrada)
+      if (from) {
+        try {
+          window.history.replaceState({ ...(window.history.state ?? {}), sentinelaVoltar: true }, '');
+        } catch {
+          /* sem historia: o "Voltar" navega normalmente */
+        }
+      }
+    }
+    if (next.view === 'analise') setBack(from ? { id: next.id, ...from } : null);
     setRoute(next);
-    window.scrollTo({ top: 0 });
+    if (restore) pendingY.current = scrolls.current.get(routeKey(next)) ?? 0;
+    else {
+      pendingY.current = null;
+      window.scrollTo(0, 0);
+    }
   }, []);
+
+  // a pagina nova ja esta na tela: devolve a rolagem guardada (antes de pintar)
+  useLayoutEffect(() => {
+    if (pendingY.current === null) return;
+    const y = pendingY.current;
+    pendingY.current = null;
+    scrollBackTo(y);
+  }, [route]);
 
   const notify = useCallback((message) => setToast(String(message?.message ?? message)), []);
 
@@ -234,14 +307,23 @@ export default function App() {
   const toLab = () => go({ view: 'lab' });
   const toTool = () => go({ view: 'ferramenta' });
   const toHome = () => go({ view: 'inicio' });
+  // a analise aberta pelo teste ou pelo laboratorio tem "Voltar": mesma pagina, mesma
+  // altura, com o que estava la (o teste e a rodada do laboratorio ficam guardados)
+  const backHere = route.view === 'analise' && back?.id === route.id ? back : null;
+  const goBack = () => {
+    // a entrada anterior da historia e a origem: volta por ela (o voltar do navegador
+    // depois continua coerente); senao, navega para a origem na altura guardada
+    if (window.history.state?.sentinelaVoltar) window.history.back();
+    else go({ view: backHere.view }, { restore: true });
+  };
 
   let page;
   if (mustEnter) page = <Enter />;
-  else if (landing) page = <Landing onLive={toLab} onTool={toTool} onOpen={(id) => go({ view: 'analise', id })} notify={notify} />;
+  else if (landing) page = <Landing onLive={toLab} onTool={toTool} onOpen={(id, label = 'Voltar ao teste') => go({ view: 'analise', id }, { from: { view: route.view, label } })} notify={notify} />;
   else if (tool) page = <Home config={config} onOpen={(id) => go({ view: 'analise', id })} onLive={toLab} notify={notify} />;
-  else if (route.view === 'lab') page = <LabView onOpen={(id) => go({ view: 'analise', id })} notify={notify} />;
+  else if (route.view === 'lab') page = <LabView onOpen={(id) => go({ view: 'analise', id }, { from: { view: 'lab', label: 'Voltar ao laboratório' } })} notify={notify} />;
   else if (route.view === 'resultado') page = <SharedResult token={route.token} onLive={toLab} onHome={toHome} />;
-  else if (route.view === 'analise') page = <AnalysisPage key={route.id} id={route.id} config={config} onHome={toTool} notify={notify} onTitle={setTitle} />;
+  else if (route.view === 'analise') page = <AnalysisPage key={route.id} id={route.id} config={config} onHome={backHere ? goBack : toTool} homeLabel={backHere?.label} notify={notify} onTitle={setTitle} />;
   else page = <Loading />; // a configuracao ainda nao chegou: nada de piscar a pagina errada
 
   return (
@@ -256,14 +338,25 @@ export default function App() {
       >
         Pular para o conteúdo
       </a>
-      <header className={`topbar${overHero ? ' over-hero' : ''}`}>
+      <header className={`topbar${overHero ? ' over-hero' : ''}${backHere ? ' has-back' : ''}`}>
         <div className="container topbar-inner">
           <Brand onClick={toHome} />
-          {route.view === 'analise' && title && (
-            <nav className="crumb" aria-label="Você está em">
-              <Icon name="chevron" size={16} />
-              <strong title={title}>{title}</strong>
-            </nav>
+          {backHere ? (
+            <button type="button" className="btn btn-ghost back-btn" onClick={goBack} aria-label={backHere.label}>
+              <Icon name="back" />
+              <span className="back-long">{backHere.label}</span>
+              <span className="back-short" aria-hidden="true">
+                Voltar
+              </span>
+            </button>
+          ) : (
+            route.view === 'analise' &&
+            title && (
+              <nav className="crumb" aria-label="Você está em">
+                <Icon name="chevron" size={16} />
+                <strong title={title}>{title}</strong>
+              </nav>
+            )
           )}
           <span className="spacer" />
           {landing && (
@@ -277,7 +370,7 @@ export default function App() {
             </button>
           )}
           {route.view === 'analise' && (
-            <button type="button" className="btn btn-ghost hide-sm" onClick={toTool}>
+            <button type="button" className="btn btn-ghost hide-sm new-btn" onClick={toTool}>
               <Icon name="plus" /> Nova análise
             </button>
           )}

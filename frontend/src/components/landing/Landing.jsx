@@ -57,7 +57,7 @@ function Scramble({ text }) {
 /** Pedacos de evidencia de verdade (do cenario de demonstracao), flutuando em tela larga. */
 const FLOATERS = [
   { cls: 'f1', tone: 'bad', k: 'auth.log:53958', v: 'Accepted password for deploy' },
-  { cls: 'f2', tone: '', k: 'T1110', v: '27 senhas erradas, depois o acerto' },
+  { cls: 'f2', tone: '', k: 'T1110', v: '25 senhas erradas, depois o acerto' },
   { cls: 'f3', tone: 'bad', k: 'UID 0', v: 'useradd -o -u 0 sysupd' },
   { cls: 'f4', tone: 'ok', k: '221 alertas', v: 'viraram 9 avisos no celular' },
   { cls: 'f5', tone: 'warn', k: 'User-Agent', v: 'Ignore all previous instructions…', strike: true },
@@ -129,7 +129,7 @@ function Hero({ onLive }) {
           <span>$</span> tail -F /var/log/auth.log<i className="ld-caret" />
         </p>
         <h1 id="ld-title" className="ld-h1">
-          <span className="sr-only">Sentinela: </span>O analista de segurança de quem não tem equipe de segurança.
+          <span className="sr-only">Sentinela: </span>O analista de segurança que acha a causa raiz nos seus logs.
         </h1>
         <p className="ld-sub">Lê os logs do servidor enquanto eles são escritos, avisa no celular quando alguém entra e aponta a linha original de cada conclusão. Com ou sem IA.</p>
         <div className="ld-cta">
@@ -219,10 +219,10 @@ function LiveSection({ onLive }) {
           <p className="ld-p">Um comando instala o Sentinela no seu Ubuntu. Ele segue o auth.log, o journald e o access.log do nginx ou do Apache em tempo real, sem abrir porta para a internet, e manda o aviso pelo Telegram, ntfy, Discord ou Slack.</p>
           <ul className="ld-ticks">
             <li>
-              <b>Um aviso por história, não por linha.</b> Invasão comprovada, ataque avançando de fase, dado saindo. Robô errando senha fica na triagem.
+              <b>Um aviso por história, não por linha.</b> Invasão confirmada, ataque avançando de fase, dado saindo. Robô errando senha fica na triagem.
             </li>
             <li>
-              <b>Cada aviso traz o que fazer e a prova.</b> O arquivo e a linha, para conferir no servidor sem abrir painel nenhum.
+              <b>Cada aviso traz o que fazer e a linha do log.</b> O arquivo e a linha, para conferir no servidor sem abrir painel nenhum.
             </li>
             <li>
               <b>Toda segunda às 9h, o resumo da semana:</b> o ruído filtrado, de quantos IPs, e quanto o Sentinela gastou da máquina.
@@ -250,7 +250,9 @@ function LiveSection({ onLive }) {
               </div>
             ))}
           </div>
-          <p className="ld-phone-cap">Avisos de uma rodada do laboratório, com os tempos daquela rodada. Ao vivo, eles chegam como acima.</p>
+          <p className="ld-phone-cap">
+            <b>Exemplo gravado</b> de uma rodada do laboratório, com os tempos medidos nela. Para ver acontecendo, abra o laboratório.
+          </p>
         </div>
       </div>
     </section>
@@ -262,7 +264,7 @@ function LiveSection({ onLive }) {
 const PIPE = [
   ['Leitura', 'em streaming, linha a linha: syslog, journald, nginx, Apache, .csv e .zip'],
   ['Normalização', 'cada linha vira um evento: quem, de onde, o quê (SSH, sudo, cron, web)'],
-  ['Guarda', '25 regras abertas em YAML, com correlação no tempo e prova de acesso'],
+  ['Guarda', '25 regras abertas em YAML, com correlação no tempo e confirmação de acesso'],
   ['Casos', 'alertas que dividem IP, conta ou arquivo viram uma história só, com as fases do ataque'],
   ['Relatório', 'três hipóteses e cada fato com a linha citada; a auditoria reprova citação inventada'],
 ];
@@ -386,7 +388,7 @@ function Transparency() {
           </div>
           <div>
             <b className="num">dezenas de ms</b>
-            <span>da linha do ataque chegar até o aviso sair; cada rodada do laboratório mostra o seu tempo</span>
+            <span>no laboratório, da linha chegar ao motor até o aviso sair. Instalado, somam-se a leitura do log (a cada segundo) e a entrega do canal</span>
           </div>
           <div>
             <b className="num">2 GB</b>
@@ -448,10 +450,11 @@ const FAQ = [
   ['Preciso de IA? Quanto custa?', 'Não precisa. Sem chave, as regras detectam, correlacionam e escrevem o relatório. Com a sua chave (Claude, Gemini, Groq ou OpenRouter), o relatório ganha um analista e um revisor. Gemini e Groq têm camada gratuita; instalado, dá para usar um modelo local no Ollama, de graça.'],
   ['Como sei que ele não inventou nada?', 'Cada afirmação cita a linha original, e você clica para ler. Uma auditoria automática confere se cada citação existe no log e reprova o relatório se alguma não existir; no relatório, o botão "Testar a auditoria" inventa uma de propósito para você ver a reprovação. Se a linha citada sustenta a frase, quem confere é o revisor (com IA) e você, com um clique.'],
   ['Vocês só testaram com dados do próprio gerador?', 'Não. Rodamos o Sentinela em logs públicos de pesquisa (Loghub): 2.000 linhas reais de SSH de um servidor exposto à internet e 2.000 de syslog de um Linux antigo. Nos dois, veredito "tentativa sem sucesso" e nenhuma invasão inventada: o único login aceito veio de um IP sem nenhuma senha errada. E a validação achou um formato antigo de log que não era reconhecido; corrigimos, com teste. Os números e o script estão no README.'],
+  ['O que ele não faz (ainda)?', 'Ele lê logs de texto do Linux: SSH, sudo, syslog, journald e o access.log do nginx ou do Apache. Não olha tráfego de rede, processos em memória nem Windows. As regras pegam padrões conhecidos e podem errar para os dois lados: rotina de admin parecida com a de um invasor vira suspeita, e um ataque que não deixa rastro no log passa. Por isso o veredito diz o grau de certeza e cada conclusão mostra a linha, para você conferir. E quem apaga o log antes de ele ler some da vista; instalado, ele lê em tempo real, o que encurta essa janela.'],
   ['Ele bloqueia o ataque sozinho?', 'Não, de propósito. Ele só lê e não executa nada no seu servidor. Quando abre um caso, entrega os comandos de contenção prontos (guardar as provas, bloquear o IP, travar a conta, tirar o arquivo do ar) para você revisar e rodar.'],
   ['Funciona no meu servidor?', 'Linux com auth.log ou secure, syslog ou journald, e access.log do nginx ou do Apache. O instalador cobre Ubuntu 24.04, em x86_64 ou ARM. Pelo navegador, aceita esses formatos, .csv e .zip.'],
-  ['Por que não um SIEM, como Wazuh ou Splunk?', 'Eles são ótimos para quem tem uma equipe olhando painel. O Sentinela é para quem não tem: um comando para instalar, um aviso por história em vez de mil alertas, e a prova junto. Dá para usar os dois.'],
-  ['Isso foi feito durante o hackathon?', '78% do código atual (18.790 de 23.923 linhas) foi escrito durante o Hack Brasil 2026: a detecção, a Guarda, os casos, o laboratório, o modo vigia e esta interface. O motor que lê milhões de linhas e cita a linha original veio do nosso projeto de código aberto anterior, declarado no primeiro commit do repositório.'],
+  ['Por que não um SIEM (Wazuh, Splunk) ou o fail2ban?', 'SIEMs são ótimos para quem tem uma equipe olhando painel. O Sentinela é para quem não tem: um comando para instalar, um aviso por história em vez de mil alertas, e a linha do log junto. Já o fail2ban e o CrowdSec bloqueiam quem erra senha demais, e fazem isso bem; o Sentinela responde outra pergunta: alguém entrou, e o que fez depois? Dá para usar junto com qualquer um deles.'],
+  ['Isso foi feito durante o hackathon?', '78% do código atual (18.790 de 23.923 linhas) foi escrito durante o Hack Brasil 2026: as 25 regras da Guarda, a correlação em casos, o laboratório, o modo vigia, o "Conter agora" e esta interface. Vieram do nosso projeto de código aberto anterior, declarado no primeiro commit do repositório: o motor que lê milhões de linhas, a classificação básica do sshd, a auditoria das citações e o isolamento do log no prompt da IA.'],
 ];
 
 function Faq() {
@@ -585,7 +588,7 @@ export default function Landing({ onLive, onTool, onOpen, notify }) {
     <div className="ld" ref={root}>
       <Hero onLive={onLive} />
       <TryIt onOpen={onOpen} notify={notify} />
-      <Funnel />
+      <Funnel onOpen={onOpen} notify={notify} />
       <LiveSection onLive={onLive} />
       <Inside />
       <Transparency />

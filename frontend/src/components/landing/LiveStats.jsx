@@ -109,7 +109,7 @@ export default function LiveStats() {
       <p className="ld-live-foot">
         {st?.recorde ? (
           <>
-            Vazão medida nesta máquina: <b className="num">{nf.format(st.recorde.lines_per_s)}</b> linhas por segundo ({nf.format(st.recorde.lines)} linhas em {nf1.format(st.recorde.ms / 1000)} s
+            Melhor vazão já medida nesta máquina: <b className="num">{nf.format(st.recorde.lines_per_s)}</b> linhas por segundo ({nf.format(st.recorde.lines)} linhas em {nf1.format(st.recorde.ms / 1000)} s
             {st.recorde.at ? `, em ${new Date(st.recorde.at).toLocaleDateString('pt-BR')}` : ''}).{' '}
           </>
         ) : null}

@@ -5,7 +5,10 @@ import Md from './Md.jsx';
 
 export default function ChatView({ id, overview, hasKey, messages, setMessages, onEvidence, onConnect }) {
   const [q, setQ] = useState('');
-  const [busy, setBusy] = useState(false);
+  const [sending, setBusy] = useState(false);
+  // a resposta continua chegando mesmo se a pessoa trocou de pagina e voltou: as
+  // mensagens ficam guardadas e a ultima diz se ainda esta sendo escrita
+  const busy = sending || Boolean(messages.at(-1)?.streaming);
   const end = useRef(null);
 
   const send = async (question) => {
