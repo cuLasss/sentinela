@@ -10,7 +10,7 @@
  */
 
 import * as an from '../pipeline/analysis.js';
-import { startLab, getLab, subscribe, control, describeLab } from '../live/lab.js';
+import { startLab, getLab, subscribe, control, describeLab, attachPhone } from '../live/lab.js';
 
 const ok = (res, data) => res.json({ ok: true, ...data });
 const fail = (res, code, message) => res.status(code).json({ ok: false, error: message });
@@ -50,6 +50,15 @@ export function mountLiveRoutes(app) {
     const beat = setInterval(() => res.write(': ping\n\n'), 15_000);
     res.on('close', () => clearInterval(beat));
     subscribe(lab, res);
+  });
+
+  // o celular de quem assiste: topico aleatorio do ntfy recebe os avisos da simulacao
+  app.post('/api/lab/:id/celular', (req, res) => {
+    try {
+      ok(res, { celular: attachPhone(getLab(req.params.id)) });
+    } catch (err) {
+      fail(res, err.status ?? 400, err.message);
+    }
   });
 
   app.post('/api/lab/:id/controle', (req, res) => {

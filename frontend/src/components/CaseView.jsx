@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { n, when, hms, dm, span, bytes, stageSeverity, ROLE } from '../lib/format.js';
 import { Empty, Ev, EvList, Icon, Mitre, Sev, Stage } from './ui.jsx';
+import Containment from './Containment.jsx';
 
 const FAILS = new Set(['auth.ssh.failed', 'auth.ssh.max_attempts', 'auth.ssh.invalid_user']);
 const ACCEPTED = new Set(['auth.ssh.accepted', 'auth.ssh.root_accepted']);
@@ -292,6 +293,7 @@ export function CaseCard({ c, ov, onEvidence }) {
             ))}
           </ul>
         )}
+        <Containment c={c} alerts={alerts} events={ov.events} />
       </div>
       <hr className="divider" />
       <div className="card-head" style={{ borderBottom: 0, paddingBottom: 4 }}>

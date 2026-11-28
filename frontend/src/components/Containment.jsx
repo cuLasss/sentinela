@@ -1,0 +1,110 @@
+import { useMemo, useState } from 'react';
+import { Icon } from './ui.jsx';
+
+/**
+ * CONTER AGORA — os comandos exatos, montados a partir do caso.
+ *
+ * Quem nao tem equipe de seguranca sabe o que fazer ("bloqueie o IP") mas nao
+ * sabe COMO. Aqui vai o comando pronto, com botao de copiar, na ordem certa:
+ * preservar prova, cortar o acesso, tirar a porta dos fundos.
+ *
+ * Seguranca: parte do log e escrita pelo atacante. So entra em comando o valor
+ * que passa em validacao estrita (IP, nome de conta Linux, nome de arquivo sem
+ * aspas nem espaco); o resto vira "confira manualmente". Copiar e colar nunca
+ * pode virar injecao de comando.
+ */
+
+const SERVICE = /^(?:www-data|nginx|apache|httpd|nobody|daemon|php-fpm|tomcat\d*|node|caddy)$/;
+const IPV4 = /^(?:25[0-5]|2[0-4]\d|1?\d?\d)(?:\.(?:25[0-5]|2[0-4]\d|1?\d?\d)){3}$/;
+const IPV6 = /^[0-9a-f:]{2,39}$/i;
+const PRIVATE = /^(10\.|127\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|::1$|f[cd][0-9a-f]{2}:|fe80:)/i;
+const LINUX_USER = /^[a-z_][a-z0-9_.-]{0,31}\$?$/;
+const SAFE_FILE = /^[\w.-]{1,120}$/;
+const SCRIPT = /\.(php\d?|phtml|phar|jspx?|aspx?|cgi)$/i;
+const isIp = (x) => IPV4.test(x) || (IPV6.test(x) && x.includes(':'));
+
+export function containmentSteps(c, alerts, events) {
+  const ev = (id) => events?.[id];
+  const evidence = alerts.flatMap((a) => a.evidence.map(ev)).filter(Boolean);
+  const steps = [{ title: 'Guardar as provas antes de mexer em qualquer coisa', cmds: ['sudo tar czf /root/evidencias-$(date +%F-%H%M).tgz /var/log'] }];
+
+  const ips = c.entities.ips.filter((ip) => isIp(ip) && !PRIVATE.test(ip));
+  if (ips.length) steps.push({ title: ips.length > 1 ? 'Bloquear os IPs do invasor' : 'Bloquear o IP do invasor', cmds: ips.map((ip) => `sudo ufw insert 1 deny from ${ip}`) });
+
+  const out = (c.entities.iocs ?? []).filter((x) => IPV4.test(x) && !PRIVATE.test(x));
+  if (out.length) steps.push({ title: 'Cortar a saída para o servidor de onde vem a ferramenta', cmds: out.map((ip) => `sudo ufw insert 1 deny out to ${ip}`) });
+
+  const scripts = [...new Set(evidence.filter((e) => e.http?.path && e.http.status < 400).map((e) => e.http.path.split('?')[0]).filter((p) => SCRIPT.test(p)))];
+  for (const p of scripts.slice(0, 2)) {
+    const name = p.split('/').pop();
+    if (SAFE_FILE.test(name)) {
+      steps.push({
+        title: `Tirar do ar o script ${p}`,
+        cmds: [`sudo find / -xdev -type f -name '${name}' 2>/dev/null`, 'sudo install -d -m 700 /root/quarentena && sudo mv CAMINHO_ENCONTRADO /root/quarentena/'],
+        note: 'Troque CAMINHO_ENCONTRADO pelo resultado do primeiro comando. Depois, configure o servidor web para não executar scripts na pasta de uploads.',
+      });
+    } else steps.push({ title: `Tirar do ar o script ${p}`, cmds: [], note: 'Nome de arquivo incomum: localize e isole manualmente (não vamos montar comando com ele).' });
+  }
+
+  const cronUsers = [...new Set(evidence.filter((e) => e.via === 'cron' && e.user).map((e) => e.user))];
+  for (const u of cronUsers) {
+    if (LINUX_USER.test(u)) steps.push({ title: `Apagar o agendamento malicioso do cron de ${u}`, cmds: [`sudo crontab -l -u ${u}`, `sudo crontab -e -u ${u}`], note: 'Apague só a linha que baixa e executa algo de fora; as outras podem ser do próprio site.' });
+  }
+
+  const created = new Set(evidence.filter((e) => e.type === 'privesc.uid0_account' || e.type === 'persistence.account').map((e) => e.target_user).filter(Boolean));
+  for (const u of c.entities.users.filter((x) => !SERVICE.test(x))) {
+    if (!LINUX_USER.test(u)) continue;
+    steps.push({ title: created.has(u) ? `Desativar a conta ${u}, criada pelo invasor` : `Travar a conta ${u} e derrubar as sessões dela`, cmds: [`sudo usermod -L -e 1 ${u}`, `sudo loginctl terminate-user ${u}`] });
+  }
+  return steps;
+}
+
+function CopyCmd({ cmd }) {
+  const [ok, setOk] = useState(false);
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(cmd);
+      setOk(true);
+      setTimeout(() => setOk(false), 1_500);
+    } catch {
+      /* sem permissao de area de transferencia: o comando continua visivel para copiar a mao */
+    }
+  };
+  return (
+    <div className="cmd">
+      <code>{cmd}</code>
+      <button type="button" className="btn btn-sm" onClick={copy} aria-label={`Copiar o comando: ${cmd}`}>
+        <Icon name={ok ? 'check' : 'copy'} size={14} /> {ok ? 'Copiado' : 'Copiar'}
+      </button>
+    </div>
+  );
+}
+
+export default function Containment({ c, alerts, events }) {
+  const [open, setOpen] = useState(false);
+  const steps = useMemo(() => containmentSteps(c, alerts, events), [c, alerts, events]);
+  if (steps.length < 2) return null;
+  return (
+    <>
+      <button type="button" className="btn btn-ghost btn-sm" style={{ justifySelf: 'start' }} aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+        <Icon name="terminal" size={16} /> Conter agora: comandos prontos
+      </button>
+      {open && (
+        <div className="contain card">
+          <ol>
+            {steps.map((s) => (
+              <li key={s.title}>
+                <b>{s.title}</b>
+                {s.cmds.map((cmd) => (
+                  <CopyCmd key={cmd} cmd={cmd} />
+                ))}
+                {s.note && <span className="small muted">{s.note}</span>}
+              </li>
+            ))}
+          </ol>
+          <p className="small muted">Revise antes de rodar. Os comandos usam só valores validados do caso (IPs, contas, nomes de arquivo); o que não passa na validação fica para conferir à mão.</p>
+        </div>
+      )}
+    </>
+  );
+}

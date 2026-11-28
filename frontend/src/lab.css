@@ -715,3 +715,62 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* ─────────────────────────── conter agora (comandos) ─────────────────────────── */
+.contain {
+  display: grid;
+  gap: 10px;
+  padding: 14px 16px;
+  box-shadow: none;
+}
+.contain ol {
+  display: grid;
+  gap: 14px;
+  margin: 0;
+  padding-left: 20px;
+}
+.contain li {
+  display: grid;
+  gap: 6px;
+}
+.cmd {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.cmd code {
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  padding: 7px 9px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface-3);
+  font-family: var(--mono);
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+
+/* o celular de quem assiste (ntfy) */
+.phone-cta {
+  justify-self: center;
+}
+.phone-link {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: center;
+  gap: 10px;
+  padding: 14px;
+  text-align: center;
+}
+.phone-link svg {
+  border-radius: 8px;
+}
+.phone-link > div {
+  display: grid;
+  gap: 4px;
+}
+.phone-link a {
+  overflow-wrap: anywhere;
+}

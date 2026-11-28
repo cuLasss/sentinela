@@ -93,6 +93,7 @@ app.post('/api/analysis/:id/chat', limit('chat', 60, 600_000));
 app.post('/api/lab', limit('laboratorio', 12, 600_000));
 app.post('/api/lab/:id/controle', limit('controle', 300, 600_000));
 app.post('/api/vigia/teste', limit('aviso-teste', 10, 600_000));
+app.post('/api/lab/:id/celular', limit('celular', 6, 600_000));
 app.use(express.json({ limit: '2mb' }));
 
 // Demonstracao publica: a coleta via SSH conectaria ESTE servidor a maquinas de

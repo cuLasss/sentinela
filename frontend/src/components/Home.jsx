@@ -26,7 +26,7 @@ const STEPS = [
   { title: 'Ler', text: 'auth.log, syslog, journald, nginx/apache — até milhões de linhas, em streaming.' },
   { title: 'Detectar', text: 'A Guarda aplica regras abertas em YAML e abre o caso sozinha.' },
   { title: 'Correlacionar', text: 'Liga IP, login e comandos numa história só, com as fases do ataque.' },
-  { title: 'Explicar', text: 'Relatório com três hipóteses e cada fato citando a linha crua.' },
+  { title: 'Explicar e avisar', text: 'Relatório com três hipóteses e cada fato citando a linha crua. Ao vivo, um aviso no celular por história.' },
 ];
 
 function Upload({ config, onOpen, notify }) {
@@ -149,7 +149,7 @@ export default function Home({ config, onOpen, onLive, notify }) {
             Descubra se o seu servidor foi <em>invadido</em> — com prova, linha por linha.
           </h1>
           <p className="lead">
-            O Sentinela lê os logs do servidor, encontra o ataque escondido no meio de milhões de linhas e entrega um relatório em que cada afirmação aponta para a linha original. Com ou sem IA.
+            O Sentinela lê os logs do servidor, encontra o ataque escondido no meio de milhões de linhas e prova cada afirmação com a linha original. Instalado, vigia ao vivo e avisa no seu celular quando alguém entra. Com ou sem IA.
           </p>
           <div className="hero-cta">
             <button type="button" className="btn btn-primary btn-lg" onClick={onLive}>

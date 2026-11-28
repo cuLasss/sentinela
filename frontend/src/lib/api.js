@@ -44,6 +44,7 @@ export const reportUrl = (id, ext) => `${BASE}/api/analysis/${id}/report.${ext}`
 export const startLab = (scenario) => req('/api/lab', { method: 'POST', body: { scenario } }).then((d) => d.lab);
 export const labControl = (id, body) => req(`/api/lab/${id}/controle`, { method: 'POST', body }).then((d) => d.lab);
 export const labStreamUrl = (id) => `${BASE}/api/lab/${id}/stream`;
+export const labPhone = (id) => req(`/api/lab/${id}/celular`, { method: 'POST' }).then((d) => d.celular);
 
 // modo vigia (instalacao privada)
 export const getVigia = () => req('/api/vigia').then((d) => d.vigia);

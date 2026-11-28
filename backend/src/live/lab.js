@@ -16,7 +16,8 @@ import { openSource } from '../pipeline/generic.js';
 import { createEngine } from '../pipeline/engine.js';
 import * as an from '../pipeline/analysis.js';
 import { scenarioPaths } from '../demo/scenarios.js';
-import { createNotifier } from './notify.js';
+import { randomBytes } from 'node:crypto';
+import { createNotifier, ntfy } from './notify.js';
 
 const TICK_MS = 100;
 // segundos de log por segundo de relogio
@@ -30,7 +31,8 @@ const SHOW_SIGNAL = 4; // amostra de tentativas/varreduras por tick
 const SHOW_NORMAL = 6; // amostra do trafego comum por tick
 const RECENT = 120; // linhas guardadas para quem conecta no meio
 const IDLE_ABORT_MS = 90_000; // ninguem olhando: encerra e libera a maquina
-export const MAX_LABS = Number(process.env.SENTINELA_MAX_LABS ?? 6);
+// ~130 MB por laboratorio rodando (medido): 4 cabem com folga ao lado de uma analise grande
+export const MAX_LABS = Number(process.env.SENTINELA_MAX_LABS ?? 4);
 const SEV = { info: 0, baixa: 1, media: 2, alta: 3, critica: 4 };
 
 // o que e acao de ataque na linha (a cor vermelha do terminal) — vem do
@@ -71,7 +73,7 @@ function reservoir(size) {
 const lineView = (ev, raw, kind) => ({ n: ++seq, t: ev.ts, f: ev.raw_ref.file, k: kind, x: String(raw ?? '').slice(0, 240) });
 
 export function describeLab(lab) {
-  const read = lab.opened.reduce((s, o) => s + o.stats.bytes_read, 0);
+  const read = (lab.opened ?? []).reduce((s, o) => s + o.stats.bytes_read, 0);
   const total = lab.a.files.reduce((s, f) => s + f.bytes, 0) || 1;
   return {
     id: lab.id,
@@ -282,6 +284,8 @@ async function tick(lab) {
 }
 
 function counters(lab) {
+  // terminado, o motor ja saiu da memoria: valem os contadores congelados no fim
+  if (!lab.engine) return lab.finalCounters ?? { linhas: lab.lines, eventos_seguranca: 0, alertas: 0, casos: 0, atores: 0, ruido: 0 };
   const st = lab.engine.stats();
   const f = lab.a.context?.funnel;
   return {
@@ -317,6 +321,16 @@ async function finish(lab, reason, shown = []) {
   for (const res of lab.subs) res.end();
   lab.subs.clear();
   // o laboratorio sai da memoria; a analise fica (relatorio, evidencias) ate expirar
+  // o motor e os leitores saem da memoria ja (~130 MB); a analise final fica leve
+  lab.finalCounters = counters(lab);
+  lab.engine = null;
+  lab.it = null;
+  lab.buf = [];
+  lab.opened = [];
+  lab.arrivals.clear();
+  lab.seenAlerts.clear();
+  lab.seenAttack.clear();
+  lab.noteByAlert.clear();
   setTimeout(() => labs.delete(lab.id), 10 * 60_000).unref();
 }
 
@@ -416,6 +430,26 @@ export function control(lab, { acao, valor } = {}) {
   const d = describeLab(lab);
   emit(lab, 'controle', { lab: d });
   return d;
+}
+
+/**
+ * O celular DE QUEM ASSISTE: um topico aleatorio do ntfy (app gratuito, abre ate
+ * no navegador) passa a receber os avisos deste laboratorio, de verdade. Dados
+ * 100% sinteticos; o topico e nosso (nunca uma URL do visitante: sem SSRF).
+ */
+export function attachPhone(lab) {
+  if (process.env.SENTINELA_LAB_NTFY === '0') throw Object.assign(new Error('Envio para o celular desligado neste servidor.'), { status: 404 });
+  if (lab.phone) return lab.phone;
+  const base = (process.env.SENTINELA_LAB_NTFY_BASE || 'https://ntfy.sh').replace(/\/$/, '');
+  const topic = `sentinela-${randomBytes(6).toString('hex')}`;
+  const ch = ntfy(`${base}/${topic}`);
+  lab.phone = { topic, url: `${base}/${topic}`, errors: 0 };
+  const send = (msg) => ch.send(msg).catch(() => (lab.phone.errors += 1));
+  lab.notifier.addChannel({ name: 'ntfy-visitante', send });
+  send({ title: '✅ Sentinela: laboratório ao vivo', body: 'Conectado. Os próximos avisos da simulação chegam aqui, como chegariam no celular do dono do servidor.', actions: [], evidence: [], stages: [], severity: 'media' });
+  // ja terminou (ou ja avisou): manda o ultimo aviso de exemplo
+  if (lab.notices.length) send(lab.notices.at(-1));
+  return lab.phone;
 }
 
 export const labCount = () => [...labs.values()].filter((l) => l.state !== 'fim').length;

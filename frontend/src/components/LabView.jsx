@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import qrcode from 'qrcode-generator';
 import * as api from '../lib/api.js';
 import { n, hms, dm, STAGES, VERDICT } from '../lib/format.js';
 import { Icon, Mark, Sev, Spinner, Ev } from './ui.jsx';
@@ -142,6 +143,67 @@ function Phone({ notices, lab, alerts, onEvidence }) {
         )}
       </div>
     </section>
+  );
+}
+
+/** QR code em SVG puro (sem HTML injetado): um quadradinho por modulo escuro. */
+function QrCode({ text, size = 156 }) {
+  const { d, count } = useMemo(() => {
+    const qr = qrcode(0, 'M');
+    qr.addData(text);
+    qr.make();
+    const n = qr.getModuleCount();
+    let path = '';
+    for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (qr.isDark(r, c)) path += `M${c} ${r}h1v1h-1z`;
+    return { d: path, count: n };
+  }, [text]);
+  return (
+    <svg viewBox={`-2 -2 ${count + 4} ${count + 4}`} width={size} height={size} role="img" aria-label={`QR code para ${text}`} shapeRendering="crispEdges">
+      <rect x="-2" y="-2" width={count + 4} height={count + 4} fill="#fff" />
+      <path d={d} fill="#000" />
+    </svg>
+  );
+}
+
+/**
+ * O celular DE QUEM ASSISTE: um topico aleatorio do ntfy (app gratuito, abre ate
+ * no navegador) passa a receber os avisos deste laboratorio de verdade.
+ */
+function PhoneLink({ labId, notify }) {
+  const [phone, setPhone] = useState(null);
+  const [busy, setBusy] = useState(false);
+  if (!labId) return null;
+  const connect = async () => {
+    setBusy(true);
+    try {
+      setPhone(await api.labPhone(labId));
+    } catch (err) {
+      notify(err);
+    } finally {
+      setBusy(false);
+    }
+  };
+  if (!phone) {
+    return (
+      <button type="button" className="btn btn-sm phone-cta" onClick={connect} disabled={busy}>
+        {busy ? <Spinner label="Conectando" /> : <Icon name="send" size={14} />} Receber os avisos no meu celular
+      </button>
+    );
+  }
+  return (
+    <div className="phone-link card card-pad" role="status">
+      <QrCode text={phone.url} />
+      <div>
+        <b>Aponte a câmera do celular</b>
+        <span className="small">
+          ou abra{' '}
+          <a href={phone.url} target="_blank" rel="noopener noreferrer">
+            {phone.url.replace(/^https?:\/\//, '')}
+          </a>{' '}
+          — no app gratuito ntfy ou no navegador. Os próximos avisos desta simulação chegam lá de verdade.
+        </span>
+      </div>
+    </div>
   );
 }
 
@@ -395,6 +457,7 @@ export default function LabView({ onOpen, notify }) {
             </h2>
             <span className="muted small">Telegram, ntfy, Discord ou Slack</span>
           </div>
+          <PhoneLink key={labId} labId={labId} notify={notify} />
           <Phone notices={notices} lab={lab} alerts={noise} onEvidence={setEvidence} />
         </aside>
       </div>

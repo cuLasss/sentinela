@@ -117,8 +117,14 @@ export function createNotifier({ minSeverity = 'alta', channels = [], link = nul
 
   return {
     sent,
-    /** Avisos novos desde a ultima foto (e ja despachados para os canais). */
-    /** `silent`: so aprende o estado (historico lido ao ligar nao vira aviso). */
+    /** Canal que entra no meio do caminho (o celular de quem assiste ao laboratorio). */
+    addChannel(ch) {
+      channels.push(ch);
+    },
+    /**
+     * Avisos novos desde a ultima foto (e ja despachados para os canais).
+     * `silent`: so aprende o estado (historico lido ao ligar nao vira aviso).
+     */
     update(ctx, { analysisId = null, silent = false } = {}) {
       const out = [];
       for (const c of ctx.cases ?? []) {
