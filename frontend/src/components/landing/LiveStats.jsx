@@ -7,7 +7,7 @@ const nf1 = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 1 });
 
 function since(s) {
   if (s < 3600) return `${Math.max(1, Math.round(s / 60))} min`;
-  if (s < 86_400) return `${Math.floor(s / 3600)} h ${Math.round((s % 3600) / 60)} min`;
+  if (s < 86_400) return `${Math.floor(s / 3600)} h ${Math.floor((s % 3600) / 60)} min`;
   const d = Math.floor(s / 86_400);
   return `${d} dia${d > 1 ? 's' : ''} e ${Math.floor((s % 86_400) / 3600)} h`;
 }

@@ -218,16 +218,16 @@ const CRON_CMD_RE = /\((\S+)\) CMD \((.+)\)\s*$/;
 // rota de MVC, "redirect_to=https://" e o login do WordPress, "fields=a|id|b" e
 // API, "javascript:void(0)" e link de pagina
 const WEB_ATTACKS = [
-  ['webshell', /\.(?:php\d?|phtml|jspx?|aspx?)\?(?:[^#]*?&)?(?:cmd|exec|command|shell)=/i],
+  ['webshell', /\.(?:php\d?|phtml|jspx?|aspx?)\?(?:[^#&]{0,512}&){0,16}(?:cmd|exec|command|shell)=/i],
   ['cmd_injection', /(?:;|\||`|\$\(|%3b|%7c)\s*(?:(?:id|whoami|uname)(?=$|[\s;&)'"+]|%20|%26|%3b)|(?:wget|curl|cat|sh|bash|nc|ping)(?:\s|\+|%20)+\S)/i],
   ['traversal', /\.\.\/|\.\.\\|%2e%2e(?:%2f|\/|%5c)|\/etc\/passwd|\/proc\/self\/environ|win\.ini/i],
   ['sqli', /union(?:\s|\+|%20|\/\*\*\/)+(?:all(?:\s|\+|%20)+)?select|'\s*or\s*'?1'?\s*=\s*'?1|\bor\s+1\s*=\s*1\b|sleep\(\s*\d+\s*\)|benchmark\(|information_schema|extractvalue\(/i],
-  ['xss', /<script|%3cscript|\bon(?:error|load|mouseover|focus)\s*=|javascript:\s*(?:alert|prompt|confirm|eval|document\.|window\.|fetch)\b|<svg[^>]*\bon\w+\s*=|<img[^>]+\bon\w+\s*=/i],
+  ['xss', /<script|%3cscript|\bon(?:error|load|mouseover|focus)\s*=|javascript:\s*(?:alert|prompt|confirm|eval|document\.|window\.|fetch)\b|<svg[^>]{0,256}\bon\w+\s*=|<img[^>]{1,256}\bon\w+\s*=/i],
   // inclusao remota: so em parametro de "incluir arquivo" — ou com wrapper do PHP
   ['rfi', /(?:^|[?&])(?:file|page|path|include|inc|template|load|doc|document|folder|root|pg|style|lang|mod|module|conf|dir|layout)=(?:https?|ftp):\/\/|(?:^|[=?&])(?:php|expect|zip|phar|glob|data):\/\//i],
   // script executavel servido de pasta de upload: o sinal classico de que um
   // envio de arquivo virou codigo rodando no servidor
-  ['script_em_uploads', /\/(?:uploads?|arquivos|anexos|files|user-?content)\/[^?#]*\.(?:php\d?|phtml|phar|jspx?|aspx?|cgi)(?:$|[?#])/i],
+  ['script_em_uploads', /\/(?:uploads?|arquivos|anexos|files|user-?content)\/[^?#]{0,512}\.(?:php\d?|phtml|phar|jspx?|aspx?|cgi)(?:$|[?#])/i],
 ];
 // o comando que viaja na URL de um web shell (?cmd=...): vira evento
 // classificavel. Lido da URL CRUA e decodificado depois: um "&" codificado

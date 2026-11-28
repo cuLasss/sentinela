@@ -36,8 +36,10 @@ export function openResult(token) {
   const parts = t.split('.');
   if (parts.length !== 2 || !/^[\w-]+$/.test(parts[0]) || !/^[\w-]+$/.test(parts[1])) throw fail(400, 'Este link está incompleto ou foi cortado ao copiar.');
   const [body, sig] = parts;
-  const got = Buffer.from(sig, 'base64url');
-  const want = mac(body);
+  // compara o TEXTO canonico da assinatura (43 letras), nao os bytes decodificados:
+  // a ultima letra do base64url tem bits sobrando, e "I" e "J" decodificariam igual
+  const got = Buffer.from(sig);
+  const want = Buffer.from(mac(body).toString('base64url'));
   // a assinatura e conferida ANTES de descomprimir: conteudo forjado nem chega a ser lido
   if (got.length !== want.length || !timingSafeEqual(got, want)) throw fail(403, 'Este resultado não foi gerado por este Sentinela: a assinatura não confere. Alguém pode ter alterado o link.');
   let data;

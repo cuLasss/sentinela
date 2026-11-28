@@ -95,6 +95,8 @@ export function describeLab(lab) {
     clock: lab.clock === null ? null : new Date(lab.clock).toISOString(),
     speed: currentSpeed(lab),
     speed_mode: lab.speedMode,
+    // pulou para o fim: os avisos dessa corrida podem chegar agrupados
+    skipped: lab.skip,
     slow: lab.speedMode === 'auto' && currentSpeed(lab) === SPEEDS.lento,
     progress: lab.state === 'fim' ? 1 : Math.min(0.99, read / total),
     lines: lab.lines,
@@ -255,6 +257,7 @@ async function tick(lab) {
     let fed = 0;
     let lastTs = lab.clock;
     let braked = false;
+    let cut = false;
     const auto = lab.speedMode === 'auto' && !lab.skip;
     let high = lab.engine.highAlerts();
     for (;;) {
@@ -295,6 +298,16 @@ async function tick(lab) {
             break;
           }
         }
+      } else {
+        // velocidade fixa ou "pular para o fim": o relogio nao freia, mas o passo
+        // termina no alerta alto novo e a foto sai ali. Sem isso, horas de log
+        // cabiam num passo so e varias mudancas da historia viravam um aviso
+        const nowHigh = lab.engine.highAlerts();
+        if (nowHigh > high) {
+          high = nowHigh;
+          cut = true;
+          break;
+        }
       }
     }
     for (const [ev, raw, kind] of [...signals.items, ...normal.items]) shown.push(lineView(ev, raw, kind));
@@ -302,7 +315,7 @@ async function tick(lab) {
     lab.lines += fed;
     // relogio: segue o alvo, mas nunca passa da ultima linha lida quando o
     // tick foi cortado pelo limite (pular para o fim)
-    lab.clock = braked || fed >= MAX_FEED_PER_TICK ? lastTs : Number.isFinite(target) ? target : lastTs;
+    lab.clock = braked || cut || fed >= MAX_FEED_PER_TICK ? lastTs : Number.isFinite(target) ? target : lastTs;
     const done = lab.exhausted && lab.bi >= lab.buf.length;
     if (lab.arrivals.size > 50_000) lab.arrivals.clear(); // memoria limitada
     if (shown.length) {

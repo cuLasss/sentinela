@@ -136,10 +136,23 @@ export default function Home({ config, onOpen, onLive, notify }) {
   };
 
   const quick = scenarios?.find((s) => s.id === 'servidor-web-rapido' && s.available) ?? scenarios?.find((s) => s.available);
+  // na demonstracao publica a apresentacao ja existe: aqui e direto a ferramenta
+  const direct = Boolean(config?.public_demo);
 
   return (
     <div className="container page">
       {config && !config.public_demo && <VigiaCard onOpen={onOpen} notify={notify} />}
+      {direct ? (
+        <section className="tool-head" aria-labelledby="hero-title">
+          <h1 id="hero-title">Analisar logs</h1>
+          <p className="muted">
+            Rode um cenário pronto ou envie os seus arquivos. O pipeline inteiro roda de verdade a cada clique; sem cadastro, e nada fica guardado.{' '}
+            <button type="button" className="link-btn" onClick={onLive}>
+              Prefere ver um ataque ao vivo?
+            </button>
+          </p>
+        </section>
+      ) : (
       <section className="hero" aria-labelledby="hero-title">
         <div>
           <span className="eyebrow">
@@ -217,6 +230,7 @@ export default function Home({ config, onOpen, onLive, notify }) {
           </div>
         </div>
       </section>
+      )}
 
       <section className="block" aria-labelledby="demos">
         <div className="block-head">
@@ -242,6 +256,7 @@ export default function Home({ config, onOpen, onLive, notify }) {
               <div className="meta">
                 {s.available ? (
                   <>
+                    {s.lines ? <span className="tag">{n(s.lines)} linhas</span> : null}
                     <span className="tag">{bytes(s.bytes)}</span>
                     {s.files.map((f) => (
                       <span key={f} className="tag">
@@ -277,6 +292,7 @@ export default function Home({ config, onOpen, onLive, notify }) {
         <Upload config={config} onOpen={onOpen} notify={notify} />
       </section>
 
+      {!direct && (
       <section className="block" aria-labelledby="como">
         <h2 id="como" className="section-title" style={{ marginBottom: 16 }}>
           Como funciona
@@ -290,7 +306,9 @@ export default function Home({ config, onOpen, onLive, notify }) {
           ))}
         </ol>
       </section>
+      )}
 
+      {!direct && (
       <section className="block" aria-labelledby="dif">
         <h2 id="dif" className="section-title" style={{ marginBottom: 16 }}>
           Por que confiar no resultado
@@ -307,6 +325,7 @@ export default function Home({ config, onOpen, onLive, notify }) {
           ))}
         </div>
       </section>
+      )}
     </div>
   );
 }

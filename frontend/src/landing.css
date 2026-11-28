@@ -561,6 +561,7 @@
   display: grid;
   align-items: center;
   min-height: calc(100vh - 62px);
+  min-height: calc(100svh - 62px);
   padding-block: 28px;
 }
 .ld-funnel.still .ld-funnel-sticky {
@@ -1484,6 +1485,43 @@
   .ld-facts {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   }
+}
+
+/* celular baixinho (360x640): a etapa inteira cabe na tela fixa */
+@media (max-width: 760px) and (max-height: 760px) {
+  .ld-funnel .ld-kicker {
+    display: none;
+  }
+  .ld-funnel .ld-h2 {
+    font-size: 1.12rem;
+  }
+  .ld-count b {
+    font-size: 2.05rem;
+  }
+  .ld-count span {
+    font-size: 0.9rem;
+  }
+  .ld-term-bar {
+    padding: 6px 10px;
+  }
+  .ld-tl {
+    padding: 2px 10px;
+    font-size: 10.5px;
+  }
+  .ld-steps {
+    min-height: 6.4em;
+    margin-top: 8px;
+  }
+  .ld-step p {
+    font-size: 0.86rem;
+  }
+}
+
+/* topo fora da tela: as animacoes de CSS param (nao gastam o processador de ninguem) */
+.ld-hero.off *,
+.ld-hero.off *::before,
+.ld-hero.off *::after {
+  animation-play-state: paused !important;
 }
 
 @media (prefers-reduced-motion: reduce) {

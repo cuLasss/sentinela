@@ -77,6 +77,14 @@ function Floaters() {
 function Hero({ onLive, onTool }) {
   const reduce = useReducedMotion();
   const ref = useRef(null);
+  // fora da tela, as animacoes de CSS do topo param (a chuva ja para sozinha)
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || !('IntersectionObserver' in window)) return undefined;
+    const io = new IntersectionObserver(([e]) => el.classList.toggle('off', !e.isIntersecting));
+    io.observe(el);
+    return () => io.disconnect();
+  }, []);
   // parallax leve: o mouse empurra os pedacos flutuantes alguns pixels
   useEffect(() => {
     const el = ref.current;
@@ -153,9 +161,10 @@ function Hero({ onLive, onTool }) {
 /* ─────────────────────────────── a prova ─────────────────────────────── */
 
 const CITES = [
-  { ref: 'auth.log:53958', raw: '2026-11-27T01:47:58 web-01 sshd[147491]: Accepted password for deploy from 203.0.113.47 port 54604 ssh2' },
-  { ref: 'auth.log:54003', raw: '2026-11-27T01:48:41 web-01 sudo[147510]: deploy : TTY=pts/1 ; USER=root ; COMMAND=/usr/sbin/useradd -o -u 0 -g 0 -M sysupd' },
-  { ref: 'auth.log:54019', raw: '2026-11-27T01:48:49 web-01 sudo[147512]: deploy : TTY=pts/1 ; USER=root ; COMMAND=/bin/sed -i /203.0.113.47/d /var/log/auth.log' },
+  // as linhas como estao no arquivo do cenario, byte a byte
+  { ref: 'auth.log:53958', raw: '2026-11-27T01:47:58.431888-03:00 web-01 sshd[147491]: Accepted password for deploy from 203.0.113.47 port 54604 ssh2' },
+  { ref: 'auth.log:54003', raw: '2026-11-27T01:48:41.331468-03:00 web-01 sudo[147510]:   deploy : TTY=pts/1 ; PWD=/home/deploy ; USER=root ; COMMAND=/usr/sbin/useradd -o -u 0 -g 0 -M sysupd' },
+  { ref: 'auth.log:54019', raw: '2026-11-27T01:48:49.831094-03:00 web-01 sudo[147512]:   deploy : TTY=pts/1 ; PWD=/home/deploy ; USER=root ; COMMAND=/bin/sed -i /203.0.113.47/d /var/log/auth.log' },
 ];
 
 function Proof() {
@@ -187,13 +196,13 @@ function Proof() {
         </div>
         <div className={`ld-report${inView ? ' in' : ''}`} ref={ref}>
           <div className="ld-report-head">
-            <span>relatório · web-01</span>
+            <span>exemplo do relatório · cenário de 1 milhão de linhas</span>
             <span className="chip sev-critica">
               <span className="dot" /> incidente confirmado
             </span>
           </div>
           <p className="ld-report-text">
-            Às 01:47 de 27/11, o invasor <b>entrou como deploy</b> depois de 27 senhas erradas vindas de 203.0.113.47 {cite(0)}. Quarenta segundos depois criou a conta <b>sysupd com UID 0</b>, um root com outro nome {cite(1)}, e <b>apagou o próprio IP</b> do auth.log {cite(2)}.
+            Às 04:47 UTC de 27/11, o invasor <b>entrou como deploy</b> depois de 27 senhas erradas vindas de 203.0.113.47 {cite(0)}. Quarenta segundos depois criou a conta <b>sysupd com UID 0</b>, um root com outro nome {cite(1)}, e <b>tentou apagar o próprio IP</b> do auth.log {cite(2)}.
           </p>
           <div id="ld-raw" className={`ld-raw${open !== null ? ' open' : ''}`} role="region" aria-live="polite" aria-label="Linha original do log">
             {open !== null && (
@@ -204,7 +213,7 @@ function Proof() {
             )}
           </div>
           <p className="ld-audit">
-            <Icon name="check" size={16} /> auditoria: 3 de 3 citações conferem com o log
+            <Icon name="check" size={16} /> no produto, a auditoria confere cada citação contra o log antes de você ler
           </p>
         </div>
       </div>

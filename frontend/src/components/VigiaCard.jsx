@@ -16,14 +16,26 @@ export default function VigiaCard({ onOpen, notify }) {
   useEffect(() => {
     let stop = false;
     let t;
-    const load = () =>
+    let active = true;
+    const load = () => {
+      // aba em segundo plano: espera voltar
+      if (document.hidden) {
+        t = setTimeout(load, 5_000);
+        return;
+      }
       api
         .getVigia()
-        .then((x) => !stop && setV(x))
+        .then((x) => {
+          if (stop) return;
+          setV(x);
+          // vigia desligado (ou demonstracao publica): nao ha o que acompanhar
+          active = Boolean(x?.ativo);
+        })
         .catch(() => {})
         .finally(() => {
-          if (!stop) t = setTimeout(load, 5_000);
+          if (!stop && active) t = setTimeout(load, 5_000);
         });
+    };
     load();
     return () => {
       stop = true;

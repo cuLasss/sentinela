@@ -180,7 +180,7 @@ Basta salvar o arquivo em `backend/rules/`. Uma regra inválida derruba a análi
 ## Testes
 
 ```bash
-cd backend && npm test    # 61 testes
+cd backend && npm test    # 64 testes
 ```
 
 Os testes cobrem:
@@ -191,6 +191,7 @@ Os testes cobrem:
 - o laboratório ao vivo (termina igual ao upload, com os avisos da história) e o modo vigia de ponta a ponta (histórico lido em silêncio, aviso do que é novo, rotação do log);
 - falsos positivos conhecidos: log só com tentativas não vira "incidente confirmado" e site que responde 200 para tudo não vira web shell;
 - o link de resultado (abre o que foi assinado, recusa qualquer letra trocada) e o resumo da semana (tentativas sem contar duas vezes, IPs, contas, caminhos, próximo envio);
+- robustez da demonstração pública: upload cortado no meio não derruba o servidor, zip que mente o tamanho não passa do teto de extração e linha de log feita para travar as expressões regulares é lida em milissegundos;
 - o modo degradado com um provedor de IA fora do ar;
 - uma guarda que falha se vocabulário de outro domínio ou identificador de terceiros voltar ao código.
 

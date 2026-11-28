@@ -150,9 +150,15 @@ export function resolveProvider({ provider = DEFAULT_PROVIDER, model, baseURL } 
   };
 }
 
+/** Provedor que mora na propria maquina (Ollama): na demo publica, seria o servidor chamando a si mesmo. */
+export const isLocalProvider = (p) => /^https?:\/\/(?:localhost|127\.|\[::1\])/i.test(p?.baseURL ?? '');
+
 /** Catalogo pro frontend montar o seletor — sem nada sensivel. */
-export const catalog = () =>
-  Object.entries(PROVIDERS).map(([id, p]) => ({
+// na demonstracao publica ficam de fora o modelo local e o endereco personalizado
+// (os dois exigiriam o servidor da demo chamando um endereco que nao e um provedor)
+const usableInDemo = (p) => !isLocalProvider(p) && !(p.protocol === 'openai' && !p.baseURL);
+export const catalog = ({ publicDemo = false } = {}) =>
+  Object.entries(PROVIDERS).filter(([, p]) => !publicDemo || usableInDemo(p)).map(([id, p]) => ({
     id,
     label: p.label,
     free: p.free,

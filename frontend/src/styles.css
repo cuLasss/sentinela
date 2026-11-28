@@ -61,14 +61,14 @@
   --text: #0e1722;
   --text-2: #334155;
   --muted: #5b6878;
-  --brand: #4f9d00;
+  --brand: #3c7a00;
   --brand-ink: #ffffff;
   --brand-soft: rgba(79, 157, 0, 0.1);
-  --link: #3c7a00;
-  --focus: #3c7a00;
+  --link: #2f6100;
+  --focus: #2f6100;
   --crit: #c81e3a;
   --crit-soft: rgba(200, 30, 58, 0.09);
-  --high: #b45309;
+  --high: #9a4a06;
   --high-soft: rgba(180, 83, 9, 0.1);
   --med: #8a6500;
   --med-soft: rgba(202, 150, 0, 0.12);
@@ -1715,23 +1715,32 @@ textarea.input {
 
 /* ───────────────────── compartilhados (topo, apresentacao, laboratorio) ───────────────────── */
 .live-dot {
+  position: relative;
   flex: none;
   display: inline-block;
   width: 9px;
   height: 9px;
   border-radius: 50%;
   background: var(--crit);
-  animation: live-pulse 1.6s infinite;
+}
+/* o pulso anima so transform e opacity: fica no compositor, sem repintar a pagina */
+.live-dot::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: var(--crit);
+  animation: live-pulse 1.6s ease-out infinite;
 }
 @keyframes live-pulse {
   0% {
-    box-shadow: 0 0 0 0 color-mix(in srgb, var(--crit) 55%, transparent);
+    transform: scale(1);
+    opacity: 0.55;
   }
-  70% {
-    box-shadow: 0 0 0 8px transparent;
-  }
+  70%,
   100% {
-    box-shadow: 0 0 0 0 transparent;
+    transform: scale(2.6);
+    opacity: 0;
   }
 }
 .live-link {
@@ -1893,6 +1902,135 @@ textarea.input {
     grid-template-columns: minmax(0, 1fr);
     gap: 4px;
   }
+}
+
+/* ─────────────────────────── modo vigia (instalado) ─────────────────────────── */
+.live-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding-top: 14px;
+}
+.vigia {
+  display: grid;
+  gap: 16px;
+  margin-bottom: 18px;
+  border-color: color-mix(in srgb, var(--crit) 35%, var(--border));
+}
+.vigia-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 14px;
+}
+.vigia-head .eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.vigia-head .section-title {
+  margin: 6px 0 2px;
+}
+.vigia-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+.vigia-list {
+  display: grid;
+  gap: 6px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.vigia-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+@media (max-width: 760px) {
+  .vigia-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* ─────────────────────────── conter agora (comandos) ─────────────────────────── */
+.contain {
+  display: grid;
+  gap: 10px;
+  padding: 14px 16px;
+  box-shadow: none;
+}
+.contain ol {
+  display: grid;
+  gap: 14px;
+  margin: 0;
+  padding-left: 20px;
+}
+.contain li {
+  display: grid;
+  gap: 6px;
+}
+.cmd {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.cmd code {
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  padding: 7px 9px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface-3);
+  font-family: var(--mono);
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+
+/* o celular de quem assiste (ntfy) */
+.phone-cta {
+  justify-self: center;
+}
+.phone-link {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: center;
+  gap: 10px;
+  padding: 14px;
+  text-align: center;
+}
+.phone-link svg {
+  border-radius: 8px;
+}
+.phone-link > div {
+  display: grid;
+  gap: 4px;
+}
+.phone-link a {
+  overflow-wrap: anywhere;
+}
+
+/* a ferramenta na demonstracao publica: direto ao ponto, sem segunda capa */
+.tool-head {
+  display: grid;
+  gap: 8px;
+  padding-block: 8px 4px;
+}
+.tool-head h1 {
+  font-size: clamp(1.6rem, 3vw, 2.2rem);
+  letter-spacing: -0.02em;
+}
+.tool-head p {
+  max-width: 78ch;
+}
+.tool-head .link-btn {
+  margin: 0;
 }
 
 /* ───────────────────────────── responsivo ───────────────────────────── */

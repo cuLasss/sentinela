@@ -6,6 +6,7 @@
 import busboy from 'busboy';
 import * as an from '../pipeline/analysis.js';
 import { streamAnalysis, DEFAULT_PROVIDER, PROVIDERS } from '../ai/analyst.js';
+import { isLocalProvider } from '../ai/providers.js';
 import { REVIEWER_INSTRUCTIONS, REPORT_QUESTION, REPORT_HEADERS } from '../ai/prompt-analise.js';
 import { docx, printableHtml } from '../report/export.js';
 import { generateAuditedReport, drainReportStage } from '../ai/report-engine.js';
@@ -21,9 +22,13 @@ const fail = (res, code, message) => res.status(code).json({ ok: false, error: m
 export const PUBLIC_DEMO = process.env.SENTINELA_PUBLIC_DEMO === '1';
 const MAX_UPLOAD_MB = Number(process.env.SENTINELA_MAX_UPLOAD_MB ?? (PUBLIC_DEMO ? 50 : 4096));
 const MAX_RUNS = Math.max(1, Number(process.env.SENTINELA_MAX_RUNS ?? 2));
-const MAX_ANALYSES = Number(process.env.SENTINELA_MAX_ANALYSES ?? (PUBLIC_DEMO ? 40 : 500));
-// na demonstracao publica, um visitante nao ocupa a maquina de todos
-export const MAX_PER_CLIENT = Number(process.env.SENTINELA_MAX_POR_CLIENTE ?? (PUBLIC_DEMO ? 6 : Infinity));
+const MAX_ANALYSES = Number(process.env.SENTINELA_MAX_ANALYSES ?? (PUBLIC_DEMO ? 100 : 500));
+// na demonstracao publica, um visitante nao ocupa a maquina de todos: passando
+// da cota, a analise parada mais antiga DELE sai (ninguem fica travado)
+export const MAX_PER_CLIENT = Number(process.env.SENTINELA_MAX_POR_CLIENTE ?? (PUBLIC_DEMO ? 12 : Infinity));
+// disco para arquivos enviados (e zips extraidos), somando todo mundo
+const MAX_DISK = Number(process.env.SENTINELA_MAX_DISCO_MB ?? (PUBLIC_DEMO ? 4096 : Infinity)) * 1024 ** 2;
+const IDLE_FOR_OTHERS_MS = 5 * 60_000;
 
 /**
  * SSE com batimento: proxies (Cloudflare incluso) derrubam conexao ociosa por
@@ -75,10 +80,18 @@ function withAnalysis(handler) {
   };
 }
 
-/** Lugar livre na maquina e na cota de quem pede (demonstracao publica). */
+/**
+ * Lugar livre na maquina e na cota de quem pede (demonstracao publica). Cheio
+ * nao e recusa: sai a analise parada mais antiga do proprio visitante; da
+ * maquina, so a de quem nao mexe nela ha 5 minutos. Recusa so quando tudo que
+ * esta aberto esta trabalhando agora.
+ */
 export function capacityError(owner) {
-  if (an.count() >= MAX_ANALYSES) return { code: 503, message: 'Muitas análises abertas agora. Tente de novo em alguns minutos.' };
-  if (owner && an.countByOwner(owner) >= MAX_PER_CLIENT) return { code: 429, message: `Você já tem ${MAX_PER_CLIENT} análises abertas. Elas expiram sozinhas em até 30 minutos sem uso — ou feche uma aba e tente de novo.` };
+  if (owner && an.countByOwner(owner) >= MAX_PER_CLIENT && !an.evictOldest({ owner }))
+    return { code: 429, message: `Você já tem ${MAX_PER_CLIENT} análises trabalhando ao mesmo tempo. Espere uma terminar e tente de novo.` };
+  if (an.count() >= MAX_ANALYSES && !an.evictOldest({ idleMs: IDLE_FOR_OTHERS_MS }))
+    return { code: 503, message: 'Muitas análises rodando agora. Tente de novo em um minuto.' };
+  while (an.diskBytes() > MAX_DISK) if (!an.evictOldest({ idleMs: IDLE_FOR_OTHERS_MS, withFiles: true })) return { code: 503, message: 'Muitos arquivos enviados agora. Tente de novo em alguns minutos.' };
   return null;
 }
 const capacityGuard = (req, res) => {
@@ -120,7 +133,12 @@ export function mountAnalysisRoutes(app) {
     }
   });
 
-  /** Upload multipart em streaming: cada arquivo vai direto pro disco. */
+  /**
+   * Upload multipart em streaming: cada arquivo vai direto pro disco.
+   * Uma resposta so, aconteca o que acontecer: corpo cortado (o busboy emite
+   * "error" e depois "close"), cliente que desiste no meio (a analise sai na
+   * hora, sem prender a vaga por 30 min) ou arquivo que falha ao gravar.
+   */
   app.post('/api/analysis', (req, res) => {
     if (!capacityGuard(req, res)) return;
     const a = an.create({ name: String(req.query.name ?? '').slice(0, 80) || undefined, origin: 'upload', owner: req.clientId });
@@ -131,15 +149,26 @@ export function mountAnalysisRoutes(app) {
       an.remove(a.id);
       return fail(res, 400, `upload inválido: ${err.message}`);
     }
+    let settled = false;
+    const finishWith = (fn) => {
+      if (settled) return;
+      settled = true;
+      fn();
+    };
     const pending = [];
     let tooBig = false;
     bb.on('file', (_field, stream, info) => {
+      // o erro do fluxo precisa de ouvinte JA: o addFile ainda espera o mkdir
+      // antes de ligar o dele, e um erro sem ouvinte derruba o processo
+      stream.on('error', (err) => {
+        a.error ??= `upload interrompido: ${err.message}`;
+      });
       stream.on('limit', () => {
         tooBig = true;
       });
       pending.push(
         an.addFile(a, { filename: info.filename ?? 'arquivo.log', stream, maxBytes: MAX_UPLOAD_MB * 1024 ** 2 }).catch((err) => {
-          a.error = err.message;
+          a.error ??= err.message;
           stream.resume();
         }),
       );
@@ -148,21 +177,38 @@ export function mountAnalysisRoutes(app) {
       if (k === 'name' && v) a.name = String(v).slice(0, 80);
     });
     bb.on('error', (err) => {
-      an.remove(a.id);
-      fail(res, 400, err.message);
+      finishWith(() => {
+        Promise.allSettled(pending).then(() => an.remove(a.id));
+        fail(res, 400, `upload inválido: ${err.message}`);
+      });
     });
     bb.on('close', async () => {
-      await Promise.all(pending);
-      if (tooBig || a.error) {
-        await an.remove(a.id);
-        return fail(res, 413, tooBig ? `Arquivo acima do limite de ${MAX_UPLOAD_MB} MB. Compacte em .zip ou envie um recorte.` : a.error);
+      try {
+        await Promise.allSettled(pending);
+        if (settled) return;
+        if (tooBig || a.error) {
+          await an.remove(a.id);
+          return finishWith(() => fail(res, 413, tooBig ? `Arquivo acima do limite de ${MAX_UPLOAD_MB} MB. Compacte em .zip ou envie um recorte.` : a.error));
+        }
+        if (!a.files.length) {
+          await an.remove(a.id);
+          return finishWith(() => fail(res, 400, 'nenhum arquivo recebido'));
+        }
+        finishWith(() => {
+          enqueue(a);
+          ok(res, { analysis: an.describe(a) });
+        });
+      } catch (err) {
+        finishWith(() => fail(res, 500, err.message));
       }
-      if (!a.files.length) {
-        await an.remove(a.id);
-        return fail(res, 400, 'nenhum arquivo recebido');
-      }
-      enqueue(a);
-      ok(res, { analysis: an.describe(a) });
+    });
+    // quem desistiu no meio: para de ler e apaga o que ja chegou
+    res.on('close', () => {
+      if (settled) return;
+      settled = true;
+      req.unpipe(bb);
+      bb.destroy?.();
+      Promise.allSettled(pending).then(() => an.remove(a.id));
     });
     req.pipe(bb);
   });
@@ -217,6 +263,7 @@ export function mountAnalysisRoutes(app) {
     // provedor local (Ollama) nao exige chave
     if (!key && !PROVIDERS[provider].keyOptional) throw new Error('apiKey vazia');
     if (PUBLIC_DEMO && req.body?.baseURL) throw new Error('Endereço personalizado de provedor não é aceito na demonstração pública.');
+    if (PUBLIC_DEMO && isLocalProvider(PROVIDERS[provider])) throw new Error('Modelo local (Ollama) roda na sua máquina: use o Sentinela instalado. Aqui na demonstração, escolha um provedor com chave.');
     a.apiKey = key || 'local';
     a.providerConfig = {
       provider,

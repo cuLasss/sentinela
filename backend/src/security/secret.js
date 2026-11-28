@@ -5,7 +5,7 @@
  * uma chave vazada de um uso nao serve para o outro.
  */
 
-import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, renameSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomBytes } from 'node:crypto';
@@ -15,17 +15,33 @@ const SECRET_FILE = join(DATA_DIR, '.secret');
 
 let secret = null;
 
+const MIN_ENV = 16;
+const read = () => {
+  try {
+    return readFileSync(SECRET_FILE, 'utf8').trim();
+  } catch {
+    return '';
+  }
+};
+
 export function appSecret() {
   if (secret) return secret;
-  if (process.env.SENTINELA_SECRET) return (secret = process.env.SENTINELA_SECRET);
-  mkdirSync(DATA_DIR, { recursive: true });
-  if (!existsSync(SECRET_FILE)) {
-    try {
-      // 'wx': dois processos ao mesmo tempo nao sobrescrevem o segredo um do outro
-      writeFileSync(SECRET_FILE, randomBytes(32).toString('hex'), { mode: 0o600, flag: 'wx' });
-    } catch (err) {
-      if (err.code !== 'EEXIST') throw err;
-    }
+  const env = process.env.SENTINELA_SECRET;
+  if (env) {
+    if (env.length < MIN_ENV) throw new Error(`SENTINELA_SECRET curto demais: use pelo menos ${MIN_ENV} caracteres`);
+    return (secret = env);
   }
-  return (secret = readFileSync(SECRET_FILE, 'utf8').trim());
+  mkdirSync(DATA_DIR, { recursive: true });
+  // arquivo ausente, vazio ou cortado (queda no meio da gravacao): gera de novo.
+  // Grava num temporario e renomeia: quem le nunca ve um segredo pela metade
+  if (read().length < 64) {
+    const tmp = `${SECRET_FILE}.${process.pid}.tmp`;
+    writeFileSync(tmp, randomBytes(32).toString('hex'), { mode: 0o600 });
+    // outro processo ganhou a corrida: vale o dele, e o temporario vai embora
+    if (read().length < 64) renameSync(tmp, SECRET_FILE);
+    else rmSync(tmp, { force: true });
+  }
+  const s = read();
+  if (s.length < 64) throw new Error('Não foi possível criar o segredo desta instalação');
+  return (secret = s);
 }

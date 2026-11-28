@@ -193,7 +193,7 @@ function ShareResult({ labId, notify }) {
     setBusy(true);
     try {
       const token = await api.shareLab(labId);
-      const url = `${window.location.origin}/#/resultado/${token}`;
+      const url = `${window.location.origin}${window.location.pathname}#/resultado/${token}`;
       setLink(url);
       // no celular, a folha de compartilhar do sistema (WhatsApp, Telegram...); no computador, copia
       if (navigator.share && window.matchMedia?.('(pointer: coarse)').matches) {
@@ -333,6 +333,7 @@ export default function LabView({ onOpen, notify }) {
   const [evidence, setEvidence] = useState(null);
   const labId = lab?.id;
   const titleRef = useRef(null);
+  const endRef = useRef(null);
   // o encerramento do laboratorio anterior sai antes do pedido do proximo (cota de 2 por visitante)
   const stopping = useRef(Promise.resolve());
 
@@ -427,6 +428,13 @@ export default function LabView({ onOpen, notify }) {
   const c = view?.cases?.[0] ?? null;
   const verdict = view ? VERDICT[view.assessment.verdict] : null;
   const ended = lab?.state === 'fim';
+  // terminou: o resultado e o proximo passo sobem para a vista (o caso e o
+  // celular ficam abaixo, para quem quiser rever)
+  useEffect(() => {
+    if (!ended || !endRef.current) return;
+    const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    endRef.current.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'center' });
+  }, [ended]);
   const caseAlerts = c ? c.alerts.length : 0;
   const noise = counters ? Math.max(0, counters.alertas - caseAlerts) : 0;
   const stopped = ended && lab.reason !== 'concluido' ? STOPPED[lab.reason] ?? 'Interrompido' : null;
@@ -534,6 +542,27 @@ export default function LabView({ onOpen, notify }) {
         </div>
       </div>
 
+      {ended && (
+        <section className="card card-pad lab-end" ref={endRef} aria-labelledby="lab-end-t">
+          <div>
+            <h2 id="lab-end-t" className="card-title">{stopped ? `${stopped}: ${n(lab.lines)} linhas processadas` : `Pronto: ${n(lab.lines)} linhas em ${Math.round(lab.elapsed_ms / 1000)} s`}</h2>
+            <p className="muted">
+              {summary} — o resto ficou na triagem, explicado no diário. O laboratório agora é uma análise completa: relatório auditado, evidência clicável e perguntas.
+              {lab.skipped ? ' Você pulou para o fim: nessa corrida, mudanças próximas da história chegam no mesmo aviso. Na velocidade automática, cada uma vira um aviso próprio.' : ''}
+            </p>
+          </div>
+          <div className="row">
+            <button type="button" className="btn btn-primary" onClick={() => onOpen(lab.id)}>
+              <Icon name="file" /> Abrir o caso e gerar o relatório
+            </button>
+            <button type="button" className="btn" onClick={again}>
+              <Icon name="play" /> Rodar de novo
+            </button>
+          </div>
+          {!stopped && <ShareResult key={lab.id} labId={lab.id} notify={notify} />}
+        </section>
+      )}
+
       <div className="lab-grid">
         <section className="lab-col" aria-labelledby="servidor-t">
           <div className="lab-col-head">
@@ -593,25 +622,6 @@ export default function LabView({ onOpen, notify }) {
         {ended ? (stopped ? `${stopped}.` : `Simulação concluída: ${summary}.`) : ''}
       </p>
 
-      {ended && (
-        <section className="card card-pad lab-end">
-          <div>
-            <h2 className="card-title">{stopped ? `${stopped}: ${n(lab.lines)} linhas processadas` : `Pronto: ${n(lab.lines)} linhas em ${Math.round(lab.elapsed_ms / 1000)} s`}</h2>
-            <p className="muted">
-              {summary} — o resto ficou na triagem, explicado no diário. O laboratório agora é uma análise completa: relatório auditado, evidência clicável e perguntas.
-            </p>
-          </div>
-          <div className="row">
-            <button type="button" className="btn btn-primary" onClick={() => onOpen(lab.id)}>
-              <Icon name="file" /> Abrir o caso e gerar o relatório
-            </button>
-            <button type="button" className="btn" onClick={again}>
-              <Icon name="play" /> Rodar de novo
-            </button>
-          </div>
-          {!stopped && <ShareResult key={lab.id} labId={lab.id} notify={notify} />}
-        </section>
-      )}
 
       {evidence && labId && <EvidenceDrawer id={labId} eventId={evidence} event={view?.events?.[evidence]} onClose={() => setEvidence(null)} />}
     </div>

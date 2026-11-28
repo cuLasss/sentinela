@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
+import { Component, lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import * as api from './lib/api.js';
 import { Brand, Icon, Spinner } from './components/ui.jsx';
 import Landing from './components/landing/Landing.jsx';
@@ -27,6 +27,55 @@ const parseHash = () => {
 };
 
 const HASH = { inicio: '/', ferramenta: '/analisar', lab: '/ao-vivo', sobre: '/sobre' };
+const TITLE = {
+  inicio: 'Sentinela — descubra se o seu servidor foi invadido',
+  sobre: 'Sentinela — descubra se o seu servidor foi invadido',
+  ferramenta: 'Analisar logs — Sentinela',
+  lab: 'Laboratório ao vivo — Sentinela',
+};
+const RELOADED = 'sentinela:recarregou';
+
+/**
+ * Rede de protecao das paginas carregadas sob demanda: se um pedaco do front nao
+ * chega (rede, ou o site foi publicado de novo e a pagina aberta pede um arquivo
+ * que nao existe mais), recarrega uma vez sozinho; se ainda assim falhar, mostra
+ * um botao — nunca a tela em branco.
+ */
+class Boundary extends Component {
+  constructor(props) {
+    super(props);
+    this.state = { err: null };
+  }
+  static getDerivedStateFromError(err) {
+    return { err };
+  }
+  componentDidCatch(err) {
+    if (!/dynamically imported module|Importing a module script failed|error loading dynamically|Failed to fetch/i.test(String(err?.message ?? err))) return;
+    try {
+      if (sessionStorage.getItem(RELOADED)) return;
+      sessionStorage.setItem(RELOADED, '1');
+      window.location.reload();
+    } catch {
+      /* sem sessionStorage: fica o botao */
+    }
+  }
+  render() {
+    if (!this.state.err) return this.props.children;
+    return (
+      <div className="container page">
+        <div className="card card-pad stack" role="alert">
+          <h1 className="section-title">Esta parte do site não carregou</h1>
+          <p className="muted">Pode ter sido a rede, ou uma versão nova do Sentinela acabou de ser publicada.</p>
+          <div>
+            <button type="button" className="btn btn-primary" onClick={() => window.location.reload()}>
+              Recarregar
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+}
 
 function useTheme() {
   const [theme, setTheme] = useState(() => {
@@ -74,11 +123,44 @@ export default function App() {
   const [title, setTitle] = useState(null);
 
   useEffect(() => {
-    const on = () => setRoute(parseHash());
+    // so endereco de rota ("#/...") muda de pagina; ancora dentro da pagina
+    // ("#conteudo", o atalho de teclado) nao pode tirar ninguem do laboratorio
+    const on = () => {
+      const h = window.location.hash;
+      if (h && h !== '#' && !h.startsWith('#/')) return;
+      setRoute(parseHash());
+    };
     window.addEventListener('hashchange', on);
     api.getConfig().then(setConfig).catch(() => setConfig({ public_demo: false, max_upload_mb: 50 }));
-    return () => window.removeEventListener('hashchange', on);
+    // abriu bem: uma falha futura de carregamento pode recarregar sozinha de novo
+    const t = setTimeout(() => {
+      try {
+        sessionStorage.removeItem(RELOADED);
+      } catch {
+        /* nada */
+      }
+    }, 10_000);
+    return () => {
+      window.removeEventListener('hashchange', on);
+      clearTimeout(t);
+    };
   }, []);
+
+  // troca de pagina: o foco vai para o conteudo novo (teclado e leitor de tela
+  // nao ficam perdidos no topo) e a aba diz onde a pessoa esta
+  const mainRef = useRef(null);
+  const firstRoute = useRef(true);
+  useEffect(() => {
+    if (firstRoute.current) {
+      firstRoute.current = false;
+      return;
+    }
+    mainRef.current?.focus({ preventScroll: true });
+  }, [route]);
+  useEffect(() => {
+    if (route.view === 'resultado') return; // a pagina do resultado poe o proprio titulo
+    document.title = route.view === 'analise' ? `${title ?? 'Análise'} — Sentinela` : TITLE[route.view] ?? TITLE.inicio;
+  }, [route, title]);
 
   useEffect(() => {
     if (!toast) return undefined;
@@ -112,7 +194,14 @@ export default function App() {
 
   return (
     <>
-      <a className="skip-link" href="#conteudo">
+      <a
+        className="skip-link"
+        href="#conteudo"
+        onClick={(e) => {
+          e.preventDefault();
+          mainRef.current?.focus();
+        }}
+      >
         Pular para o conteúdo
       </a>
       <header className={`topbar${overHero ? ' over-hero' : ''}`}>
@@ -146,8 +235,10 @@ export default function App() {
         </div>
       </header>
 
-      <main id="conteudo" tabIndex={-1} style={{ outline: 'none' }}>
-        <Suspense fallback={<Loading />}>{page}</Suspense>
+      <main id="conteudo" ref={mainRef} tabIndex={-1} style={{ outline: 'none' }}>
+        <Boundary key={`${route.view}:${route.id ?? ''}`}>
+          <Suspense fallback={<Loading />}>{page}</Suspense>
+        </Boundary>
       </main>
 
       <footer className="footer">

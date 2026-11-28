@@ -36,7 +36,7 @@ export function makeClient(apiKey) {
  * o cache a cada mensagem e joga o custo pro teto.
  */
 export function buildRequest({ bundle, history = [], question, model = DEFAULT_MODEL, focus = null }) {
-  // bundle.prompt = contexto ja renderizado pelo contextualizador (trace industrial);
+  // bundle.prompt = contexto ja renderizado pelo contextualizador (analise de incidente);
   // sem ele, cai no caminho original do coletor SSH
   const { stable, volatile } = bundle.prompt ?? renderForPrompt(bundle, { focus });
   const system = bundle.prompt?.system ?? SYSTEM_INSTRUCTIONS;

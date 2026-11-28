@@ -33,7 +33,6 @@ try {
 } catch {
   /* primeira vez, ou arquivo ilegivel: comeca sem recorde */
 }
-let lastRun = null;
 let lastCpu = process.cpuUsage();
 let lastAt = process.hrtime.bigint();
 let peakRss = 0;
@@ -66,14 +65,16 @@ export function startSampler() {
   timer.unref();
 }
 
-/** Uma analise terminou: linhas e tempo de parede (a vazao fica registrada). */
-export function recordRun({ lines = 0, ms = 0 } = {}) {
+/**
+ * Uma analise terminou. O total conta todas; o recorde de vazao so o cenario de
+ * demonstracao (`benchmark`), com volume que mede o motor: arquivo de visitante
+ * nao inventa numero (51 milhoes de linhas em branco "rodam" rapidissimo).
+ */
+export function recordRun({ lines = 0, ms = 0, benchmark = false } = {}) {
   totals.analyses += 1;
   totals.lines += lines;
-  if (lines > 0 && ms > 0) {
-    lastRun = { lines, ms, at: new Date().toISOString() };
+  if (benchmark && lines > 0 && ms > 0) {
     const lps = Math.round((lines / ms) * 1000);
-    // recorde so com volume que mede o motor (mil linhas sao so arranque)
     if (lines >= 100_000 && (!best || lps > best.lines_per_s)) {
       best = { lines_per_s: lps, lines, ms, at: new Date().toISOString() };
       if (RECORD_FILE) writeFile(RECORD_FILE, JSON.stringify(best), { mode: 0o600 }).catch(() => {});
@@ -148,7 +149,6 @@ export function snapshot({ analysesOpen = 0, labsRunning = 0 } = {}) {
     ligado_ha_s: Math.round((Date.now() - startedAt) / 1000),
     total: { ...totals },
     recorde: best,
-    ultima: lastRun,
     // [instante, % de cpu, MB]
     serie: samples.map((s) => [s.t, s.cpu, s.rss]),
     amostra_s: SAMPLE_MS / 1000,

@@ -19,24 +19,28 @@ export const SCENARIOS = [
     title: 'Servidor web comprometido',
     summary: 'Três dias de logs de um servidor Linux com site público: tráfego normal, robôs de busca, varreduras da internet e, escondido no meio, um ataque que deu certo.',
     files: ['cenario-web01/auth.log', 'cenario-web01/access.log'],
+    lines: 1_019_026,
   },
   {
     id: 'invasao-pelo-site',
     title: 'Invasão pelo site (portal de matrículas)',
     summary: 'Dois dias de um portal escolar: um "documento" da matrícula que era um script, comandos pelo navegador, um agendamento que não para e os documentos dos alunos levados pelo próprio site.',
     files: ['cenario-portal/access.log', 'cenario-portal/auth.log', 'cenario-portal/syslog'],
+    lines: 129_924,
   },
   {
     id: 'servidor-web-rapido',
     title: 'Servidor web comprometido (versão rápida)',
     summary: 'O mesmo ataque, com menos tráfego em volta: cerca de 50 mil linhas, resultado em poucos segundos.',
     files: ['cenario-web01-rapido/auth.log', 'cenario-web01-rapido/access.log'],
+    lines: 52_927,
   },
   {
     id: 'forca-bruta-ssh',
     title: 'Força bruta SSH (amostra curta)',
     summary: '45 linhas de auth.log: tentativas em sequência, login aceito e as ações do invasor logo depois.',
     files: ['ssh-bruteforce.log'],
+    lines: 45,
   },
 ];
 
@@ -50,6 +54,8 @@ export function listScenarios() {
       summary: s.summary,
       available,
       bytes: available ? paths.reduce((sum, p) => sum + statSync(p).size, 0) : 0,
+      // os cenarios sao deterministicos: o gerador sempre escreve estas linhas
+      lines: s.lines ?? null,
       files: s.files.map((f) => f.split('/').pop()),
     };
   });

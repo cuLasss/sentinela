@@ -33,6 +33,10 @@ import { count as analysesOpen } from './pipeline/analysis.js';
 const PORT = Number(process.env.PORT ?? 4000);
 const app = express();
 
+// rede de seguranca: uma promessa rejeitada sem tratamento vira linha no log, nao
+// queda do servico (no Node 24 ela derrubaria o processo e todas as analises abertas)
+process.on('unhandledRejection', (err) => console.error('rejeicao sem tratamento:', err?.stack ?? err));
+
 // O front e servido pela MESMA origem (express.static abaixo; em dev, o proxy do
 // Vite). CORS so existe se alguem configurar origens explicitamente — nunca
 // "qualquer origem", que deixaria outro site usar a API com o navegador da vitima.
@@ -159,7 +163,7 @@ app.get('/.well-known/security.txt', (_req, res) => {
 });
 
 /** Catalogo de provedores BYOK — o front monta o seletor a partir daqui. */
-app.get('/api/providers', (_req, res) => ok(res, { providers: catalog(), default: DEFAULT_PROVIDER }));
+app.get('/api/providers', (_req, res) => ok(res, { providers: catalog({ publicDemo: PUBLIC_DEMO }), default: DEFAULT_PROVIDER }));
 
 /** Conecta, faz o fingerprint e descobre as fontes de log — tudo de uma vez. */
 app.post('/api/connect', async (req, res) => {
@@ -505,6 +509,9 @@ app.use('/api', (_req, res) => res.status(404).json({ ok: false, error: 'rota n�
 const DIST = process.env.SENTINELA_FRONTEND_DIST ?? fileURLToPath(new URL('../../frontend/dist/', import.meta.url));
 if (existsSync(join(DIST, 'index.html'))) {
   app.use(express.static(DIST, { index: false, maxAge: '1h', setHeaders: (res, file) => file.endsWith('.html') && res.setHeader('Cache-Control', 'no-cache') }));
+  // pedaco do front que nao existe mais (a pagina aberta e de um deploy anterior):
+  // 404 de verdade, para o front perceber e recarregar — nunca o index.html com 200
+  app.use('/assets', (_req, res) => res.status(404).type('text/plain').send('arquivo nao encontrado'));
   app.get('*', (_req, res) => {
     res.setHeader('Cache-Control', 'no-cache');
     res.sendFile(join(DIST, 'index.html'));

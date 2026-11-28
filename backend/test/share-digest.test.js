@@ -115,10 +115,13 @@ test('transparencia: medidor e foto publica so com numeros agregados', () => {
   const r = m.read();
   assert.ok(r.cpu_media >= 0 && r.memoria_pico_mb > 0);
   m.stop();
-  recordRun({ lines: 200_000, ms: 2_000 });
+  recordRun({ lines: 200_000, ms: 2_000, benchmark: true });
+  // arquivo de visitante (51 milhoes de linhas em branco "em 2 s") conta no total, nunca no recorde
+  recordRun({ lines: 51_000_000, ms: 2_000 });
   const snap = snapshot({ analysesOpen: 2, labsRunning: 1 });
   assert.equal(snap.agora.analises_abertas, 2);
   assert.equal(snap.recorde.lines_per_s, 100_000);
+  assert.equal(snap.ultima, undefined, 'a ultima analise de um visitante nao aparece');
   assert.ok(snap.total.lines >= 200_000);
   // nada que identifique a maquina ou quem visita
   const text = JSON.stringify(snap);

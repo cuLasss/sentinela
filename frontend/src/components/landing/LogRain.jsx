@@ -104,7 +104,8 @@ export default function LogRain({ reduce = false }) {
 
     const resize = () => {
       const r = host.getBoundingClientRect();
-      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      // e fundo, nao texto para ler: 1,5x basta (2x em monitor grande e muita memoria por quadro)
+      const dpr = Math.min(1.5, window.devicePixelRatio || 1);
       w = Math.max(1, r.width);
       h = Math.max(1, r.height);
       for (const cv of [canvas, overlay]) {

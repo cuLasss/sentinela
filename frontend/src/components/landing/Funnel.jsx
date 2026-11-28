@@ -63,7 +63,8 @@ export default function Funnel() {
             </h2>
             <div className="ld-count" aria-live="off">
               <b className="num">{nf.format(value)}</b>
-              <span>{STAGES[stage].unit}</span>
+              {/* o rotulo acompanha o numero: no meio da descida, ainda e a etapa anterior */}
+              <span>{STAGES[stage > 0 && k < 0.5 ? stage - 1 : stage].unit}</span>
             </div>
             <ol className="ld-bars" aria-label="Do log ao caso">
               {STAGES.map((s, i) => (
@@ -82,7 +83,7 @@ export default function Funnel() {
                 <i />
                 <i />
                 <i />
-                <span>web-01 · auth.log + access.log</span>
+                <span>web-01 · trechos de auth.log e access.log</span>
               </div>
               {LINES.map(([lvl, ts, txt, hideSm]) => (
                 <div key={ts + txt} className={`ld-tl l${lvl}${lvl >= stage ? ' keep' : ''}${hideSm ? ' m-hide' : ''}`}>

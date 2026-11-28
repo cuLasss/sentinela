@@ -20,6 +20,7 @@ import { join, basename, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { randomBytes, createHash } from 'node:crypto';
 import { pipeline } from 'node:stream/promises';
+import { Transform } from 'node:stream';
 
 import { openSource } from './generic.js';
 import { createEngine } from './engine.js';
@@ -63,6 +64,39 @@ export function create({ name, origin = 'upload', owner = null } = {}) {
   };
   registry.set(id, a);
   return a;
+}
+
+const AT_REST = new Set(['ready', 'error']);
+
+/**
+ * Abre espaco: remove a analise PARADA (pronta ou com erro, nunca a que esta
+ * lendo, na fila ou ao vivo) usada ha mais tempo — de um dono, ou de qualquer
+ * um que esteja parada ha `idleMs`. Analise pronta pesa pouco (~7 MB mesmo a de
+ * 1 milhao de linhas); o que pesa e processar, e isso a fila ja limita.
+ */
+export function evictOldest({ owner = null, idleMs = 0, withFiles = false } = {}) {
+  const now = Date.now();
+  let victim = null;
+  for (const a of registry.values()) {
+    if (a.origin === 'vigia' || !AT_REST.has(a.status)) continue;
+    if (owner && a.owner !== owner) continue;
+    if (now - a.touched_at < idleMs) continue;
+    if (withFiles && !a.files.some((f) => f.owned)) continue;
+    if (!victim || a.touched_at < victim.touched_at) victim = a;
+  }
+  if (!victim) return false;
+  remove(victim.id);
+  return true;
+}
+
+/** Disco ocupado por arquivos enviados e zips extraidos (o que e nosso apagar). */
+export function diskBytes() {
+  let n = 0;
+  for (const a of registry.values()) {
+    for (const f of a.files) if (f.owned) n += f.bytes || 0;
+    for (const rec of Object.values(a.archives ?? {})) for (const f of rec.files ?? []) n += f.bytes || 0;
+  }
+  return n;
 }
 
 /** Analises abertas por um cliente (o vigia do servidor nao conta). */
@@ -198,7 +232,28 @@ const signatureOf = (files) => files.map((f) => `${f.name}:${f.bytes}`).sort().j
 // Nome da entrada vira basename (sem caminho): "../../etc/x" nao escapa da pasta.
 const PARSEABLE = /\.(txt|log|csv|\d+)$/i;
 const isZip = (name) => /\.zip$/i.test(name);
-const MAX_EXTRACT_BYTES = Number(process.env.SENTINELA_MAX_EXTRACT_MB ?? 2048) * 1024 ** 2;
+// na demonstracao publica o teto e menor: o disco e de uma VM dividida
+const MAX_EXTRACT_BYTES = Number(process.env.SENTINELA_MAX_EXTRACT_MB ?? (process.env.SENTINELA_PUBLIC_DEMO === '1' ? 600 : 2048)) * 1024 ** 2;
+const tooMuch = () => new Error(`conteúdo descompactado acima de ${Math.round(MAX_EXTRACT_BYTES / 1024 ** 2)} MB`);
+
+/**
+ * Extrai uma entrada contando os bytes que saem de verdade. O tamanho que o zip
+ * DECLARA nao vale: com o bit 3 (descritor de dados) a biblioteca nao confere, e
+ * entradas que apontam para os mesmos dados multiplicam a saida.
+ */
+async function extractCounted(zip, entryName, path, budget) {
+  const src = await zip.stream(entryName);
+  let n = 0;
+  const counter = new Transform({
+    transform(chunk, _enc, cb) {
+      n += chunk.length;
+      if (n > budget) return cb(tooMuch());
+      cb(null, chunk);
+    },
+  });
+  await pipeline(src, counter, createWriteStream(path));
+  return n;
+}
 const MAX_ENTRIES = 2000;
 const safeName = (s) => String(s).replace(/[^\w.-]+/g, '_').slice(0, 60);
 
@@ -230,15 +285,16 @@ async function expandArchives(a) {
         if (++entriesSeen > MAX_ENTRIES) throw new Error(`mais de ${MAX_ENTRIES} arquivos dentro dos zips`);
         const isInner = isZip(e.name) && z.depth < 1;
         if (!PARSEABLE.test(e.name) && !isInner) continue;
-        extractedBytes += e.size;
-        if (extractedBytes > MAX_EXTRACT_BYTES) throw new Error(`conteúdo descompactado acima de ${Math.round(MAX_EXTRACT_BYTES / 1024 ** 2)} MB`);
+        // o declarado so serve para recusar cedo o zip honesto grande demais
+        if (extractedBytes + e.size > MAX_EXTRACT_BYTES) throw tooMuch();
         let name = basename(e.name);
         for (let i = 2; taken.has(name); i++) name = `${i}-${basename(e.name)}`;
         taken.add(name);
         const path = join(dest, name);
-        await zip.extract(e.name, path);
-        if (isInner) queue.push({ name, path, bytes: e.size, owned: true, depth: z.depth + 1 });
-        else rec.files.push({ name, path, bytes: e.size, owned: true, from: z.name });
+        const written = await extractCounted(zip, e.name, path, MAX_EXTRACT_BYTES - extractedBytes);
+        extractedBytes += written;
+        if (isInner) queue.push({ name, path, bytes: written, owned: true, depth: z.depth + 1 });
+        else rec.files.push({ name, path, bytes: written, owned: true, from: z.name });
       }
       await zip.close();
       if (!rec.files.length && !entries.some((e) => isZip(e.name))) rec.error = 'nenhum .log/.txt/.csv dentro do zip';
@@ -408,7 +464,9 @@ export async function run(a, { environment = {}, budgetTokens, silent = false } 
     rebuildContext(a, { budgetTokens });
     a.status = 'ready';
     a.updated_at = new Date().toISOString();
-    recordRun({ lines: lines.lines, ms: Date.now() - prog.started_at });
+    // vazao: o recorde publico so vale para o cenario de demonstracao (dados nossos);
+    // arquivo enviado conta no total, mas nao pode inventar recorde (linha em branco e linha)
+    recordRun({ lines: lines.lines, ms: Date.now() - prog.started_at, benchmark: a.origin === 'demo' });
     if (silent) a.report = null; // relatorio antigo descreve um lote que nao existe mais
   } catch (err) {
     a.status = 'error';
