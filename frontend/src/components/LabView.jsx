@@ -334,6 +334,8 @@ export default function LabView({ onOpen, notify }) {
   const labId = lab?.id;
   const titleRef = useRef(null);
   const endRef = useRef(null);
+  const phoneRef = useRef(null);
+  const [peek, setPeek] = useState(null);
   // o encerramento do laboratorio anterior sai antes do pedido do proximo (cota de 2 por visitante)
   const stopping = useRef(Promise.resolve());
 
@@ -428,6 +430,19 @@ export default function LabView({ onOpen, notify }) {
   const c = view?.cases?.[0] ?? null;
   const verdict = view ? VERDICT[view.assessment.verdict] : null;
   const ended = lab?.state === 'fim';
+  // tela estreita: o celular do dono fica la embaixo. Aviso novo com ele fora da
+  // vista vira uma faixa curta com atalho (some sozinha em 6 s)
+  useEffect(() => {
+    const last = notices.at(-1);
+    const el = phoneRef.current;
+    if (!last || last.kind === 'resumo' || !el || window.innerWidth > 860) return undefined;
+    const r = el.getBoundingClientRect();
+    if (r.top < window.innerHeight && r.bottom > 0) return undefined;
+    setPeek(last);
+    const t = setTimeout(() => setPeek(null), 6_000);
+    return () => clearTimeout(t);
+  }, [notices]);
+
   // terminou: o resultado e o proximo passo sobem para a vista (o caso e o
   // celular ficam abaixo, para quem quiser rever)
   useEffect(() => {
@@ -605,7 +620,7 @@ export default function LabView({ onOpen, notify }) {
           )}
         </section>
 
-        <aside className="lab-col lab-phone-col" aria-labelledby="celular-t">
+        <aside className="lab-col lab-phone-col" aria-labelledby="celular-t" ref={phoneRef}>
           <div className="lab-col-head">
             <h2 id="celular-t" className="card-title">
               No celular do dono
@@ -622,6 +637,24 @@ export default function LabView({ onOpen, notify }) {
         {ended ? (stopped ? `${stopped}.` : `Simulação concluída: ${summary}.`) : ''}
       </p>
 
+
+      {peek && (
+        <div className="lab-peek" role="status">
+          <span>
+            <b>No celular do dono:</b> {peek.title}
+          </span>
+          <button
+            type="button"
+            className="btn btn-sm btn-primary"
+            onClick={() => {
+              phoneRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+              setPeek(null);
+            }}
+          >
+            Ver
+          </button>
+        </div>
+      )}
 
       {evidence && labId && <EvidenceDrawer id={labId} eventId={evidence} event={view?.events?.[evidence]} onClose={() => setEvidence(null)} />}
     </div>

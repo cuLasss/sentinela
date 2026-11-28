@@ -267,8 +267,8 @@ export default function App() {
           )}
           <span className="spacer" />
           {landing && (
-            <button type="button" className="btn btn-ghost" onClick={toTool} aria-label="Analisar logs">
-              <Icon name="upload" /> <span className="hide-sm">Analisar logs</span>
+            <button type="button" className="btn btn-ghost" onClick={toTool} aria-label="Analisar arquivos de log">
+              <Icon name="upload" /> <span className="hide-sm">Analisar arquivos</span>
             </button>
           )}
           {route.view !== 'lab' && (
