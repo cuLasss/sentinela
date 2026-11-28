@@ -42,6 +42,8 @@ App real pronto · relatório com **citação à linha crua** · **BYOK** multi-
 
 `cd backend && npm test` roda `node --check src/server.js` + `test/*.test.js`. O `prompt-contract.test.js` trava frases/formatos do prompt — se reescrever os prompts, atualize o teste junto (os 7 cabeçalhos do relatório, `ev_00000`, as tags `[fonte:...]`).
 
-## Entrega
+## Entrega (regulamento, item 7.2 — obrigatórios)
 
-Repo **público** + **página pública HTTPS com título** + **vídeo ~3 min** (todos na câmera). **Prazo: 30/11/2026 23:59 (Brasília).**
+Nome + frase + descrição · trilha · **link do repo GitHub público** · **link da demo funcionando (app no ar, HTTPS)** · **link de vídeo ≤ 3 min, acessível sem login, mostrando o produto funcionando** (PT ou EN; não exige rosto nem gravação presencial — screencast narrado serve) · aceite do regulamento. **Prazo: 30/11/2026 23:59 (Brasília).**
+
+Regras extras: repo **público até ≥ 15/12** (6.7); **licença permissiva** (MIT) — licença que impeça ler/rodar desclassifica (6.6). O "cada integrante na câmera" é só da etapa opcional de créditos de patrocinador, não da submissão.

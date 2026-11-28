@@ -41,4 +41,4 @@ Este repositório deriva do nosso projeto de código aberto, público desde agos
 
 ## Licença
 
-A definir com a organização do evento.
+[MIT](./LICENSE).
