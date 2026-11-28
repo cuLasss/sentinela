@@ -51,7 +51,7 @@ O relatório recomenda tirar o script do ar, cortar a saída para o servidor ext
 
 ## Ao vivo: de olho no servidor, com aviso no celular
 
-O Sentinela não serve só para depois do estrago. Instalado no servidor, ele segue o `auth.log`, o `syslog` e o access log do nginx/apache (ou o journald, onde não há `auth.log`) em tempo real. Cada linha passa pela mesma Guarda, e ele **avisa no celular quando a história muda**: caso aberto, invasão comprovada, ataque avançando de fase, dados saindo. É um aviso por história, não por linha: no cenário do portal são 219 alertas e 8 avisos. Basta um comando, ele só lê os logs e não abre nenhuma porta.
+O Sentinela não serve só para depois do estrago. Instalado no servidor, ele segue o `auth.log`, o `syslog` e o access log do nginx/apache (ou o journald, onde não há `auth.log`) em tempo real. Cada linha passa pela mesma Guarda, e ele **avisa no celular quando a história muda**: caso aberto, invasão comprovada, ataque avançando de fase, dados saindo. É um aviso por história, não por linha: no cenário do portal são 221 alertas e 9 avisos. Basta um comando, ele só lê os logs e não abre nenhuma porta.
 
 Cada aviso diz em português o que aconteceu, o que fazer agora e qual linha prova:
 
