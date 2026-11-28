@@ -11,6 +11,7 @@ import { Icon, Spinner } from './ui.jsx';
 export default function VigiaCard({ onOpen, notify }) {
   const [v, setV] = useState(null);
   const [testing, setTesting] = useState(false);
+  const [sending, setSending] = useState(false);
 
   useEffect(() => {
     let stop = false;
@@ -43,7 +44,19 @@ export default function VigiaCard({ onOpen, notify }) {
       setTesting(false);
     }
   };
+  const digestNow = async () => {
+    setSending(true);
+    try {
+      const m = await api.sendVigiaDigest();
+      notify(`${m.title}: enviado aos canais (a semana continua contando).`);
+    } catch (err) {
+      notify(err);
+    } finally {
+      setSending(false);
+    }
+  };
   const verdict = v.veredito ? VERDICT[v.veredito.verdict] : null;
+  const r = v.resumo;
 
   return (
     <section className="card card-pad vigia" aria-labelledby="vigia-t">
@@ -105,6 +118,23 @@ export default function VigiaCard({ onOpen, notify }) {
             </ul>
           ) : (
             <p className="small muted">Nenhum aviso ainda: nenhuma história mudou desde que o vigia ligou.</p>
+          )}
+          {r && (
+            <div className="vigia-digest">
+              <h3 className="card-title">Resumo {r.periodo === 'diario' ? 'do dia' : 'da semana'}</h3>
+              {r.periodo === 'off' ? (
+                <p className="small muted">Desligado (SENTINELA_RESUMO=0).</p>
+              ) : (
+                <p className="small">
+                  Até agora: {n(r.linhas)} linhas · {n(r.tentativas_ssh)} tentativas de SSH · {n(r.varreduras_web)} varreduras · {n(r.ips_hostis)} IPs
+                  {r.proximo ? ` · próximo envio ${when(r.proximo).slice(0, 11)}` : ''}
+                  {v.consumo ? ` · o Sentinela está usando em média ${String(v.consumo.cpu_media).replace('.', ',')}% de um núcleo e no máximo ${n(v.consumo.memoria_pico_mb)} MB` : ''}
+                </p>
+              )}
+              <button type="button" className="btn btn-sm" onClick={digestNow} disabled={sending || !v.canais.length || r.periodo === 'off'}>
+                {sending ? <Spinner label="Enviando" /> : <Icon name="send" />} Mandar o resumo agora
+              </button>
+            </div>
           )}
           {v.erros_envio.length > 0 && (
             <p className="small" style={{ color: 'var(--high)' }}>

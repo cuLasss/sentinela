@@ -62,6 +62,8 @@ Cada aviso diz em português o que aconteceu, o que fazer agora e qual linha pro
 
 Os canais disponíveis são Telegram, ntfy (app gratuito), Discord, Slack ou qualquer webhook.
 
+**Resumo da semana.** Toda segunda às 9h chega, nos mesmos canais, o resumo do período: linhas analisadas, tentativas de login no SSH (sem contar duas vezes a mesma), varreduras no site, de quantos IPs, as contas e caminhos mais visados, os avisos da semana e quanto o próprio Sentinela gastou da máquina. Semana em silêncio também é notícia: prova que ele está vivo. `SENTINELA_RESUMO=semanal|diario|0`.
+
 ```bash
 git clone https://github.com/cuLasss/sentinela && sudo bash sentinela/deploy/instalar.sh --vigia
 ```
@@ -73,7 +75,9 @@ O comando não usa `curl | bash`, de propósito: o próprio Sentinela trata `cur
 - o que o Sentinela vê, com o caso se montando;
 - o celular do dono, recebendo os avisos.
 
-A latência é medida da linha ao aviso e fica em dezenas de milissegundos. Um diário mostra o que a Guarda decidiu **não** avisar, e por quê.
+A latência é medida da linha ao aviso e fica em dezenas de milissegundos. Um diário mostra o que a Guarda decidiu **não** avisar, e por quê. No fim, o celular recebe o resumo do período simulado, e a rodada pode ser **compartilhada por link**: o resultado vai inteiro dentro do link, assinado pelo servidor (HMAC-SHA256). Nada fica guardado, e um link alterado não abre.
+
+**Transparência.** A página de apresentação mostra, ao vivo, quanto o Sentinela gasta da máquina da demonstração: CPU e memória do processo medidas a cada 5 segundos, o teto que o systemd impõe ao serviço e a vazão medida das análises (`GET /api/status`, só números agregados).
 
 ## Por que confiar no resultado
 
@@ -167,14 +171,16 @@ Basta salvar o arquivo em `backend/rules/`. Uma regra inválida derruba a análi
 ## Segurança do próprio Sentinela
 
 - **Logs são dados não confiáveis**: o contexto enviado à IA vai isolado, e o system prompt proíbe seguir qualquer instrução vinda do log.
-- **Demonstração pública endurecida**: sem coleta SSH nem leitura de pasta do servidor, upload limitado, limite de requisições por cliente, análises expirando em 1 hora, proteção contra zip-bomba e travessia de caminho.
-- **Web**: Content-Security-Policy estrita, sem CORS (front na mesma origem), sem script inline, sem fonte ou CDN de terceiros.
-- **Servidor**: escuta só no loopback, com usuário sem privilégio em sandbox do systemd e exposição por túnel da Cloudflare, sem nenhuma porta aberta.
+- **Demonstração pública endurecida**: sem coleta SSH nem leitura de pasta do servidor, upload limitado, limite de requisições e de análises por visitante, análises expirando em 30 minutos sem uso, proteção contra zip-bomba e travessia de caminho.
+- **Nada guardado**: sem conta, cookie ou analytics; o arquivo enviado fica na pasta temporária privada do serviço e sai com a análise; a chave de IA só na memória; o link de resultado carrega o resultado assinado, sem banco.
+- **Web**: Content-Security-Policy estrita, HSTS, sem CORS (front na mesma origem), sem script inline, sem fonte ou CDN de terceiros.
+- **Servidor**: escuta só no loopback, com usuário sem privilégio em sandbox do systemd (sistema de arquivos somente leitura para o processo, inclusive o próprio código) e exposição por túnel da Cloudflare, sem nenhuma porta aberta.
+- **Achou uma falha?** [`SECURITY.md`](SECURITY.md) e `/.well-known/security.txt`: reporte em particular pelo GitHub.
 
 ## Testes
 
 ```bash
-cd backend && npm test    # 57 testes
+cd backend && npm test    # 61 testes
 ```
 
 Os testes cobrem:
@@ -184,6 +190,7 @@ Os testes cobrem:
 - a história inteira dos dois cenários de demonstração (invasão pelo SSH e invasão pelo site);
 - o laboratório ao vivo (termina igual ao upload, com os avisos da história) e o modo vigia de ponta a ponta (histórico lido em silêncio, aviso do que é novo, rotação do log);
 - falsos positivos conhecidos: log só com tentativas não vira "incidente confirmado" e site que responde 200 para tudo não vira web shell;
+- o link de resultado (abre o que foi assinado, recusa qualquer letra trocada) e o resumo da semana (tentativas sem contar duas vezes, IPs, contas, caminhos, próximo envio);
 - o modo degradado com um provedor de IA fora do ar;
 - uma guarda que falha se vocabulário de outro domínio ou identificador de terceiros voltar ao código.
 

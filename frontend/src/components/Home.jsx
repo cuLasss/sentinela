@@ -109,7 +109,7 @@ function Upload({ config, onOpen, notify }) {
         </div>
       )}
       <p className="muted small">
-        <Icon name="lock" size={14} /> Os arquivos ficam só na memória desta análise e são apagados automaticamente. Nenhum dado é enviado a terceiros sem você conectar uma IA.
+        <Icon name="lock" size={14} /> Os arquivos vão para uma pasta temporária privada desta análise e são apagados com ela, {config?.public_demo ? 'em até 30 minutos' : 'em até 1 hora'} sem uso. Nada vai para terceiros, a não ser que você conecte uma IA com a sua chave.
       </p>
     </div>
   );
@@ -164,7 +164,7 @@ export default function Home({ config, onOpen, onLive, notify }) {
           </button>
           <div className="trust">
             <span>
-              <Icon name="lock" /> Logs ficam no servidor, só na memória
+              <Icon name="lock" /> Nada fica guardado: a análise some sozinha
             </span>
             <span>
               <Icon name="key" /> IA opcional, com a sua chave

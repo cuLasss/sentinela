@@ -95,7 +95,8 @@ function ChainBar({ stages }) {
 
 const Notification = memo(function Notification({ msg, fresh, onEvidence }) {
   const [open, setOpen] = useState(false);
-  const tone = msg.kind === 'avancou' ? 'warn' : msg.kind === 'caso' && msg.title.startsWith('👀') ? 'info' : 'crit';
+  const digest = msg.kind === 'resumo';
+  const tone = digest ? 'digest' : msg.kind === 'avancou' ? 'warn' : msg.kind === 'caso' && msg.title.startsWith('👀') ? 'info' : 'crit';
   const more = `notif-${msg.id}-mais`;
   return (
     <li className={`notif tone-${tone}${fresh ? ' fresh' : ''}`}>
@@ -109,20 +110,30 @@ const Notification = memo(function Notification({ msg, fresh, onEvidence }) {
         </button>
         {/* clicar no corpo tambem abre (atalho de mouse; o teclado usa o titulo) */}
         <div id={more} className="notif-more" onClick={() => setOpen((v) => !v)}>
-          <span className={`notif-body${open ? ' open' : ''}`}>{msg.body}</span>
-          <span className="notif-do">Faça agora:</span>
-          <ol className="notif-actions">
-            {(open ? msg.actions : msg.actions.slice(0, 2)).map((a) => (
-              <li key={a}>{a}</li>
-            ))}
-          </ol>
+          <span className={`notif-body${open ? ' open' : ''}${digest ? ' digest' : ''}`}>{msg.body}</span>
+          {msg.actions?.length > 0 && !digest && (
+            <>
+              <span className="notif-do">Faça agora:</span>
+              <ol className="notif-actions">
+                {(open ? msg.actions : msg.actions.slice(0, 2)).map((a) => (
+                  <li key={a}>{a}</li>
+                ))}
+              </ol>
+            </>
+          )}
         </div>
       </div>
       <span className="notif-foot">
-        {msg.latency_ms !== null && msg.latency_ms !== undefined ? <span>↳ {n(msg.latency_ms)} ms depois da linha chegar</span> : <span>prova:</span>}
-        {(msg.proof?.length ? msg.proof.map((p) => p.id) : msg.evidence).slice(0, 2).map((id) => (
-          <Ev key={id} id={id} onOpen={onEvidence} />
-        ))}
+        {digest ? (
+          <span>no modo vigia, chega toda segunda às 9h</span>
+        ) : (
+          <>
+            {msg.latency_ms !== null && msg.latency_ms !== undefined ? <span>↳ {n(msg.latency_ms)} ms depois da linha chegar</span> : <span>prova:</span>}
+            {(msg.proof?.length ? msg.proof.map((p) => p.id) : msg.evidence).slice(0, 2).map((id) => (
+              <Ev key={id} id={id} onOpen={onEvidence} />
+            ))}
+          </>
+        )}
       </span>
     </li>
   );
@@ -160,6 +171,69 @@ const Phone = memo(function Phone({ notices, clock, alerts, onEvidence }) {
     </section>
   );
 });
+
+/**
+ * Link do resultado: o servidor assina o resumo da rodada e o resultado vai
+ * DENTRO do link. Nada fica guardado; link alterado nao abre.
+ */
+function ShareResult({ labId, notify }) {
+  const [link, setLink] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const copy = async (url) => {
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2500);
+    } catch {
+      /* sem permissao de area de transferencia: o campo deixa copiar a mao */
+    }
+  };
+  const make = async () => {
+    setBusy(true);
+    try {
+      const token = await api.shareLab(labId);
+      const url = `${window.location.origin}/#/resultado/${token}`;
+      setLink(url);
+      // no celular, a folha de compartilhar do sistema (WhatsApp, Telegram...); no computador, copia
+      if (navigator.share && window.matchMedia?.('(pointer: coarse)').matches) {
+        try {
+          await navigator.share({ title: 'Sentinela: o resultado do laboratório ao vivo', url });
+          return;
+        } catch {
+          /* cancelou a folha: o link continua na tela */
+        }
+      }
+      await copy(url);
+    } catch (err) {
+      notify(err);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="share-box">
+      {link ? (
+        <div className="share-link">
+          <input className="input" readOnly value={link} aria-label="Link do resultado" onFocus={(e) => e.target.select()} />
+          <button type="button" className="btn btn-sm" onClick={() => copy(link)}>
+            <Icon name={copied ? 'check' : 'copy'} /> {copied ? 'Copiado' : 'Copiar'}
+          </button>
+          <a className="btn btn-sm btn-ghost" href={link} target="_blank" rel="noopener noreferrer">
+            <Icon name="external" /> Abrir
+          </a>
+        </div>
+      ) : (
+        <button type="button" className="btn" onClick={make} disabled={busy}>
+          {busy ? <Spinner label="Gerando o link" /> : <Icon name="send" />} Compartilhar o resultado
+        </button>
+      )}
+      <span className="muted small" role="status">
+        {copied ? 'Link copiado. ' : ''}O resultado vai dentro do link, assinado pelo servidor: nada fica guardado aqui.
+      </span>
+    </div>
+  );
+}
 
 /** QR code em SVG puro (sem HTML injetado): um quadradinho por modulo escuro. */
 function QrCode({ text, size = 156 }) {
@@ -359,7 +433,9 @@ export default function LabView({ onOpen, notify }) {
   // o celular so precisa do minuto do relogio: menos redesenho a cada tick
   const phoneClock = lab?.clock ? lab.clock.slice(0, 16) : null;
   const nCases = view?.cases?.length ?? 0;
-  const summary = `${n(counters?.alertas ?? 0)} alertas da Guarda viraram ${nCases} caso${nCases === 1 ? '' : 's'} e ${notices.length} aviso${notices.length === 1 ? '' : 's'} no celular`;
+  // o resumo do periodo chega no celular, mas nao e aviso de ataque: fica fora da conta
+  const nNotices = notices.filter((m) => m.kind !== 'resumo').length;
+  const summary = `${n(counters?.alertas ?? 0)} alertas da Guarda viraram ${nCases} caso${nCases === 1 ? '' : 's'} e ${nNotices} aviso${nNotices === 1 ? '' : 's'} no celular`;
 
   return (
     <div className="container page lab-page">
@@ -449,10 +525,10 @@ export default function LabView({ onOpen, notify }) {
           <span>alertas da Guarda</span>
           <b>{n(counters?.alertas ?? 0)}</b>
         </div>
-        <div className={`stat${notices.length ? ' hot' : ''}`}>
+        <div className={`stat${nNotices ? ' hot' : ''}`}>
           <span>avisos no celular</span>
           <b>
-            {n(notices.length)}
+            {n(nNotices)}
             {lab?.first_alert_ms !== null && lab?.first_alert_ms !== undefined && <small> · 1º em {n(lab.first_alert_ms)} ms</small>}
           </b>
         </div>
@@ -533,6 +609,7 @@ export default function LabView({ onOpen, notify }) {
               <Icon name="play" /> Rodar de novo
             </button>
           </div>
+          {!stopped && <ShareResult key={lab.id} labId={lab.id} notify={notify} />}
         </section>
       )}
 

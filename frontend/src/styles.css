@@ -1713,6 +1713,188 @@ textarea.input {
   }
 }
 
+/* ───────────────────── compartilhados (topo, apresentacao, laboratorio) ───────────────────── */
+.live-dot {
+  flex: none;
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--crit);
+  animation: live-pulse 1.6s infinite;
+}
+@keyframes live-pulse {
+  0% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--crit) 55%, transparent);
+  }
+  70% {
+    box-shadow: 0 0 0 8px transparent;
+  }
+  100% {
+    box-shadow: 0 0 0 0 transparent;
+  }
+}
+.live-link {
+  gap: 8px;
+  font-weight: 650;
+}
+.link-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 12px;
+  padding: 4px 0;
+  border: 0;
+  background: none;
+  color: var(--link);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.link-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+/* ───────────────────────────── resultado compartilhado ───────────────────────────── */
+.shared {
+  display: grid;
+  gap: 18px;
+  max-width: 980px;
+}
+.ld-kicker-plain {
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 12.5px;
+}
+.shared-hero h1 {
+  margin-top: 8px;
+  font-size: clamp(1.7rem, 4vw, 2.6rem);
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  text-wrap: balance;
+}
+.shared-hero h1 em {
+  color: var(--crit);
+  font-style: normal;
+}
+.shared-hero .lead {
+  margin-top: 12px;
+  max-width: 70ch;
+}
+.shared-seal {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin-top: 16px;
+  padding: 10px 14px;
+  border: 1px solid color-mix(in srgb, var(--ok) 35%, var(--border));
+  border-radius: 12px;
+  background: var(--ok-soft);
+  color: var(--text-2);
+  font-size: 13.5px;
+}
+.shared-seal svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--ok);
+}
+.shared-seal b {
+  color: var(--text);
+}
+.shared-stats {
+  margin: 0;
+}
+.shared-case {
+  display: grid;
+  gap: 10px;
+}
+.shared-stages {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: fase;
+}
+.shared-stages li {
+  padding: 3px 9px;
+  border: 1px solid color-mix(in srgb, var(--crit) 40%, var(--border));
+  border-radius: 999px;
+  background: var(--crit-soft);
+  font-size: 12.5px;
+  counter-increment: fase;
+}
+.shared-stages li::before {
+  content: counter(fase) '. ';
+  color: var(--muted);
+}
+.shared-notices {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.shared-notice {
+  display: grid;
+  grid-template-columns: 6.5ch minmax(0, 1fr);
+  gap: 14px;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--high);
+  border-radius: 12px;
+  background: var(--surface);
+}
+.shared-notice.sev-critica {
+  border-left-color: var(--crit);
+}
+.shared-notice.sev-media,
+.shared-notice.sev-baixa {
+  border-left-color: var(--low);
+}
+.shared-notice time {
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+.shared-notice p {
+  margin: 4px 0 6px;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+.shared-notice code.tag {
+  margin-right: 4px;
+}
+.shared-bad {
+  display: grid;
+  justify-items: start;
+  gap: 10px;
+  max-width: 680px;
+}
+.shared-bad > svg {
+  color: var(--high);
+}
+.shared-bad h1 {
+  font-size: 1.6rem;
+}
+.shared-cta {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 14px;
+}
+@media (max-width: 640px) {
+  .shared-notice {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+  }
+}
+
 /* ───────────────────────────── responsivo ───────────────────────────── */
 @media (max-width: 1100px) {
   .workspace {

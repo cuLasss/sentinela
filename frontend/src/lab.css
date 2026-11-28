@@ -1,48 +1,5 @@
 /* ───────────────────────────── laboratorio ao vivo ───────────────────────────── */
 
-.live-dot {
-  flex: none;
-  display: inline-block;
-  width: 9px;
-  height: 9px;
-  border-radius: 50%;
-  background: var(--crit);
-  animation: live-pulse 1.6s infinite;
-}
-@keyframes live-pulse {
-  0% {
-    box-shadow: 0 0 0 0 color-mix(in srgb, var(--crit) 55%, transparent);
-  }
-  70% {
-    box-shadow: 0 0 0 8px transparent;
-  }
-  100% {
-    box-shadow: 0 0 0 0 transparent;
-  }
-}
-.live-link {
-  gap: 8px;
-  font-weight: 650;
-}
-.link-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  margin-top: 12px;
-  padding: 4px 0;
-  border: 0;
-  background: none;
-  color: var(--link);
-  font: inherit;
-  text-decoration: underline;
-  text-underline-offset: 3px;
-  cursor: pointer;
-}
-.link-btn:disabled {
-  opacity: 0.6;
-  cursor: default;
-}
-
 .lab-page {
   display: grid;
   gap: 16px;
@@ -587,6 +544,14 @@
 .notif.tone-info {
   box-shadow: inset 4px 0 0 #64748b, 0 8px 24px -10px rgba(0, 0, 0, 0.6);
 }
+/* o resumo do periodo: azul, e o corpo e uma lista (uma linha por numero) */
+.notif.tone-digest {
+  box-shadow: inset 4px 0 0 #0284c7, 0 8px 24px -10px rgba(0, 0, 0, 0.6);
+}
+.notif-body.digest {
+  white-space: pre-line;
+  -webkit-line-clamp: 5;
+}
 
 .lab-end {
   display: flex;
@@ -599,6 +564,28 @@
 .lab-end p {
   max-width: 70ch;
   margin: 6px 0 0;
+}
+.share-box {
+  display: grid;
+  gap: 8px;
+  flex-basis: 100%;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+.share-box > .btn {
+  justify-self: start;
+}
+.share-link {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.share-link .input {
+  flex: 1 1 280px;
+  min-width: 0;
+  font-family: var(--mono);
+  font-size: 12.5px;
 }
 
 @media (max-width: 1180px) {

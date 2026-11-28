@@ -49,10 +49,17 @@ export const endLab = (id) =>
   fetch(`${BASE}/api/lab/${id}/controle`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ acao: 'encerrar' }), keepalive: true }).catch(() => {});
 export const labStreamUrl = (id) => `${BASE}/api/lab/${id}/stream`;
 export const labPhone = (id) => req(`/api/lab/${id}/celular`, { method: 'POST' }).then((d) => d.celular);
+/** Link do resultado: o servidor assina o resumo da rodada e devolve o token (nada fica guardado). */
+export const shareLab = (id) => req(`/api/lab/${id}/compartilhar`, { method: 'POST' }).then((d) => d.token);
+export const openResult = (token) => req('/api/resultado', { method: 'POST', body: { token } }).then((d) => d.resultado);
+
+// transparencia: consumo do processo, medido no servidor
+export const getStatus = () => req('/api/status').then((d) => d.status);
 
 // modo vigia (instalacao privada)
 export const getVigia = () => req('/api/vigia').then((d) => d.vigia);
 export const testVigia = () => req('/api/vigia/teste', { method: 'POST' }).then((d) => d.resultados);
+export const sendVigiaDigest = () => req('/api/vigia/resumo', { method: 'POST' }).then((d) => d.resumo);
 
 /** Upload com progresso real (XHR: fetch ainda nao expoe progresso de envio). */
 export function uploadFiles(files, { name, onProgress } = {}) {

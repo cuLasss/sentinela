@@ -44,7 +44,10 @@ function sample() {
 
 export function startSampler() {
   if (timer) return;
-  sample();
+  // a medida comeca agora: o arranque do Node (carregar modulos) nao entra no grafico
+  lastCpu = process.cpuUsage();
+  lastAt = process.hrtime.bigint();
+  setTimeout(sample, 1_000).unref();
   timer = setInterval(sample, SAMPLE_MS);
   timer.unref();
 }
