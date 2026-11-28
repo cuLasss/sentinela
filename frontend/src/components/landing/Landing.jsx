@@ -549,7 +549,7 @@ function Origin() {
 /* ─────────────────────────────── perguntas ─────────────────────────────── */
 
 const FAQ = [
-  ['O Sentinela guarda os meus logs?', 'Não. Pelo navegador, o arquivo vai para uma pasta temporária privada do serviço, é analisado e apagado junto com a análise, em até 30 minutos sem uso. Instalado, ele lê os logs no próprio servidor e não copia nada para lugar nenhum. Não existe banco de dados, conta nem cookie.'],
+  ['O Sentinela guarda os meus logs?', 'Não. Pelo navegador, o arquivo vai para uma pasta temporária privada do serviço, é analisado e apagado junto com a análise, em até 30 minutos sem uso. Instalado, ele lê os logs no próprio servidor; o que sai de lá são só os avisos, para os canais que você mesmo configurar. Não existe banco de dados, conta nem cookie.'],
   ['Preciso de IA? Quanto custa?', 'Não precisa. Sem chave, as regras detectam, correlacionam e escrevem o relatório. Com a sua chave (Claude, Gemini, Groq, OpenRouter ou um modelo local no Ollama), o relatório ganha um analista e um revisor. Gemini e Groq têm camada gratuita, e o Ollama roda na sua máquina, de graça.'],
   ['Quanto ele pesa no servidor?', 'Está medido ao vivo nesta página, na seção “quanto pesa”. Ele lê em streaming (nunca carrega o arquivo inteiro) e o serviço roda com teto de memória e CPU definido no systemd, então não tem como ele tomar a máquina.'],
   ['Ele bloqueia o ataque sozinho?', 'Não, de propósito. Ele só lê e não executa nada no seu servidor. Quando abre um caso, entrega os comandos de contenção prontos (guardar as provas, bloquear o IP, travar a conta, tirar o arquivo do ar) para você revisar e rodar.'],
