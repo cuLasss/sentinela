@@ -109,7 +109,8 @@ export default function LiveStats() {
       <p className="ld-live-foot">
         {st?.recorde ? (
           <>
-            Vazão medida aqui: <b className="num">{nf.format(st.recorde.lines_per_s)}</b> linhas por segundo ({nf.format(st.recorde.lines)} linhas em {nf1.format(st.recorde.ms / 1000)} s).{' '}
+            Vazão medida nesta máquina: <b className="num">{nf.format(st.recorde.lines_per_s)}</b> linhas por segundo ({nf.format(st.recorde.lines)} linhas em {nf1.format(st.recorde.ms / 1000)} s
+            {st.recorde.at ? `, em ${new Date(st.recorde.at).toLocaleDateString('pt-BR')}` : ''}).{' '}
           </>
         ) : null}
         Os números vêm do próprio processo (<code>process.cpuUsage</code> e memória residente) e do teto que o systemd impõe ao serviço. Nenhum IP, nome de máquina ou dado de visitante aparece aqui.

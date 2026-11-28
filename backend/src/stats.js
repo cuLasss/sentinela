@@ -11,6 +11,8 @@
  */
 
 import { readFileSync } from 'node:fs';
+import { writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { cpus } from 'node:os';
 
 const SAMPLE_MS = 5_000;
@@ -18,7 +20,19 @@ const KEEP = 72; // 6 min de historico na tela
 const samples = [];
 const meters = new Set();
 const totals = { analyses: 0, lines: 0, labs: 0, lab_lines: 0, notices: 0 };
-let best = null; // a analise mais rapida desde que ligou: linhas por segundo
+// a analise mais rapida medida nesta maquina (linhas por segundo). E o unico
+// numero que sobrevive a um reinicio: so a medida, nada de quem rodou. So
+// grava com SENTINELA_DATA (o servico instalado), nunca em teste ou desenvolvimento
+const RECORD_FILE = process.env.SENTINELA_DATA ? join(process.env.SENTINELA_DATA, 'recorde.json') : null;
+let best = null;
+try {
+  if (RECORD_FILE) {
+    const r = JSON.parse(readFileSync(RECORD_FILE, 'utf8'));
+    if (r.lines_per_s > 0 && r.lines > 0 && r.ms > 0) best = { lines_per_s: r.lines_per_s, lines: r.lines, ms: r.ms, at: r.at ?? null };
+  }
+} catch {
+  /* primeira vez, ou arquivo ilegivel: comeca sem recorde */
+}
 let lastRun = null;
 let lastCpu = process.cpuUsage();
 let lastAt = process.hrtime.bigint();
@@ -60,7 +74,10 @@ export function recordRun({ lines = 0, ms = 0 } = {}) {
     lastRun = { lines, ms, at: new Date().toISOString() };
     const lps = Math.round((lines / ms) * 1000);
     // recorde so com volume que mede o motor (mil linhas sao so arranque)
-    if (lines >= 100_000 && (!best || lps > best.lines_per_s)) best = { lines_per_s: lps, lines, ms };
+    if (lines >= 100_000 && (!best || lps > best.lines_per_s)) {
+      best = { lines_per_s: lps, lines, ms, at: new Date().toISOString() };
+      if (RECORD_FILE) writeFile(RECORD_FILE, JSON.stringify(best), { mode: 0o600 }).catch(() => {});
+    }
   }
 }
 
