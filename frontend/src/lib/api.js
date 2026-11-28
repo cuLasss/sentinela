@@ -40,6 +40,11 @@ export const clearKey = (id) => req(`/api/analysis/${id}/key`, { method: 'DELETE
 export const getReport = (id) => req(`/api/analysis/${id}/report`).then((d) => d.report);
 export const reportUrl = (id, ext) => `${BASE}/api/analysis/${id}/report.${ext}`;
 
+// laboratorio ao vivo
+export const startLab = (scenario) => req('/api/lab', { method: 'POST', body: { scenario } }).then((d) => d.lab);
+export const labControl = (id, body) => req(`/api/lab/${id}/controle`, { method: 'POST', body }).then((d) => d.lab);
+export const labStreamUrl = (id) => `${BASE}/api/lab/${id}/stream`;
+
 /** Upload com progresso real (XHR: fetch ainda nao expoe progresso de envio). */
 export function uploadFiles(files, { name, onProgress } = {}) {
   return new Promise((resolve, reject) => {

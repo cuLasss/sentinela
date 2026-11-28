@@ -224,7 +224,7 @@ function GroupItem({ it, ov, onEvidence }) {
   );
 }
 
-function CaseCard({ c, ov, onEvidence }) {
+export function CaseCard({ c, ov, onEvidence }) {
   const items = useMemo(() => buildCaseTimeline(ov, c), [ov, c]);
   const alerts = c.alerts.map((id) => ov.alerts.find((a) => a.id === id)).filter(Boolean);
   const [why, setWhy] = useState(false);

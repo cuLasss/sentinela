@@ -150,6 +150,13 @@ function snapshot(lab, final = false) {
   // diario da Guarda: o que ela decidiu NAO avisar, e por que. Duzentos alertas,
   // meia duzia de avisos — essa diferenca e a disciplina contra ruido
   for (const al of ctx.alerts) {
+    // o que parecia ruido e depois foi ligado a historia: a correlacao acontecendo
+    const noted = lab.noteByAlert.get(al.id);
+    if (noted && al.case_id && noted.tipo === 'ruido') {
+      noted.tipo = 'ligado';
+      noted.texto = `${al.reason}: parecia isolado, mas outro alerta o ligou à mesma história, e ele entrou no caso.`;
+      emit(lab, 'nota', { nota: noted });
+    }
     if (lab.seenAlerts.has(al.id)) continue;
     lab.seenAlerts.add(al.id);
     if (al.case_id) continue; // o que esta em caso aparece no caso
@@ -160,7 +167,8 @@ function snapshot(lab, final = false) {
       nota = { tipo: 'ruido', titulo: al.title, texto: `${al.reason}: sem acesso e sem ligação com outro alerta. Fica na triagem, sem aviso.` };
     }
     if (nota) {
-      Object.assign(nota, { ts: al.first_ts, severity: al.severity, rule_id: al.rule_id });
+      Object.assign(nota, { id: al.id, ts: al.first_ts, severity: al.severity, rule_id: al.rule_id });
+      lab.noteByAlert.set(al.id, nota);
       lab.notes.push(nota);
       if (lab.notes.length > 40) lab.notes.shift();
       emit(lab, 'nota', { nota });
@@ -219,7 +227,8 @@ async function tick(lab) {
       const ev = await peek(lab);
       if (!ev || ev.ts_ms > target || fed >= MAX_FEED_PER_TICK) break;
       lab.bi += 1;
-      const raw = ev.line ?? ev.message;
+      // na tela, a linha sem o carimbo de data (a hora ja tem coluna propria)
+      const raw = ev.message ?? ev.line;
       lab.engine.feed(ev);
       fed += 1;
       lastTs = ev.ts_ms;
@@ -358,6 +367,7 @@ export async function startLab(scenarioId = 'invasao-pelo-site') {
     seenAlerts: new Set(),
     ruleNoted: new Set(),
     notes: [],
+    noteByAlert: new Map(),
     firstNoticeLatency: null,
     started: Date.now(),
     idleSince: null,

@@ -3,9 +3,11 @@ import * as api from './lib/api.js';
 import { Brand, Icon } from './components/ui.jsx';
 import Home from './components/Home.jsx';
 import AnalysisPage from './components/AnalysisPage.jsx';
+import LabView from './components/LabView.jsx';
 
-/** Rota minima por hash: "#/analise/an_xxx" sobrevive a um recarregamento. */
+/** Rota minima por hash: "#/analise/an_xxx" sobrevive a um recarregamento; "#/ao-vivo" e o laboratorio. */
 const parseHash = () => {
+  if (/^#\/ao-vivo\b/.test(window.location.hash)) return { view: 'lab' };
   const m = /^#\/analise\/(an_[0-9a-f]+)/.exec(window.location.hash);
   return m ? { view: 'analise', id: m[1] } : { view: 'inicio' };
 };
@@ -50,7 +52,7 @@ export default function App() {
   }, [toast]);
 
   const go = useCallback((next) => {
-    window.location.hash = next.view === 'analise' ? `/analise/${next.id}` : '/';
+    window.location.hash = next.view === 'analise' ? `/analise/${next.id}` : next.view === 'lab' ? '/ao-vivo' : '/';
     setRoute(next);
     window.scrollTo({ top: 0 });
   }, []);
@@ -72,6 +74,11 @@ export default function App() {
             </nav>
           )}
           <span className="spacer" />
+          {route.view !== 'lab' && (
+            <button type="button" className="btn btn-ghost live-link" onClick={() => go({ view: 'lab' })}>
+              <span className="live-dot" aria-hidden="true" /> Ao vivo
+            </button>
+          )}
           {route.view === 'analise' && (
             <button type="button" className="btn btn-ghost hide-sm" onClick={() => go({ view: 'inicio' })}>
               <Icon name="plus" /> Nova análise
@@ -85,7 +92,9 @@ export default function App() {
 
       <main id="conteudo" tabIndex={-1} style={{ outline: 'none' }}>
         {route.view === 'inicio' ? (
-          <Home config={config} onOpen={(id) => go({ view: 'analise', id })} notify={notify} />
+          <Home config={config} onOpen={(id) => go({ view: 'analise', id })} onLive={() => go({ view: 'lab' })} notify={notify} />
+        ) : route.view === 'lab' ? (
+          <LabView onOpen={(id) => go({ view: 'analise', id })} notify={notify} />
         ) : (
           <AnalysisPage key={route.id} id={route.id} config={config} onHome={() => go({ view: 'inicio' })} notify={notify} onTitle={setTitle} />
         )}

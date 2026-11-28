@@ -114,7 +114,7 @@ function Upload({ config, onOpen, notify }) {
   );
 }
 
-export default function Home({ config, onOpen, notify }) {
+export default function Home({ config, onOpen, onLive, notify }) {
   const [scenarios, setScenarios] = useState(null);
   const [starting, setStarting] = useState(null);
   const uploadRef = useRef(null);
@@ -150,13 +150,16 @@ export default function Home({ config, onOpen, notify }) {
             O Sentinela lê os logs do servidor, encontra o ataque escondido no meio de milhões de linhas e entrega um relatório em que cada afirmação aponta para a linha original. Com ou sem IA.
           </p>
           <div className="hero-cta">
-            <button type="button" className="btn btn-primary btn-lg" onClick={() => quick && demo(quick.id)} disabled={!quick || Boolean(starting)}>
-              {starting === quick?.id ? <Spinner label="Abrindo" /> : <Icon name="play" />} Ver demonstração
+            <button type="button" className="btn btn-primary btn-lg" onClick={onLive}>
+              <span className="live-dot" aria-hidden="true" /> Ver um ataque ao vivo
             </button>
             <button type="button" className="btn btn-lg" onClick={() => uploadRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })}>
               <Icon name="upload" /> Analisar meus logs
             </button>
           </div>
+          <button type="button" className="link-btn small" onClick={() => quick && demo(quick.id)} disabled={!quick || Boolean(starting)}>
+            {starting === quick?.id ? <Spinner label="Abrindo" /> : null} ou analise um cenário de uma vez, sem simulação →
+          </button>
           <div className="trust">
             <span>
               <Icon name="lock" /> Logs ficam no servidor, só na memória
