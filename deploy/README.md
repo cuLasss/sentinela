@@ -45,6 +45,26 @@ O script instala o Node.js 24 LTS pelo repositório assinado da NodeSource, cria
 
 Pronto: o site fica em `https://sentinela.<seu-domínio>`, com o certificado e a proteção da Cloudflare.
 
+## Modo vigia (no seu servidor)
+
+O mesmo instalador, com `--vigia`, coloca o Sentinela de olho nos logs **deste** servidor, em tempo real, com aviso no celular:
+
+```bash
+git clone https://github.com/cuLasss/sentinela && sudo bash sentinela/deploy/instalar.sh --vigia
+```
+
+- **Só leitura:** o usuário do serviço ganha os grupos `adm` e `systemd-journal` (quando existem) para ler `/var/log` e o journald. Nenhum comando é executado no servidor e nenhuma porta é aberta: o painel fica em 127.0.0.1:4000. Para abrir: `ssh -L 4000:127.0.0.1:4000 <servidor>` e depois http://localhost:4000.
+- **Fontes:** detectadas sozinhas (`auth.log`/`secure`, `syslog`/`messages`, access log do nginx/apache). Sem `auth.log`, como no Debian 12+, ele segue o journald. Para escolher: `SENTINELA_VIGIA_FONTES=/var/log/auth.log,/var/log/nginx/access.log`.
+- **Avisos no celular:** em `/etc/sentinela/sentinela.env` (0640, só o root e o serviço leem), preencha um ou mais canais e rode `sudo systemctl restart sentinela`:
+  - Telegram: `SENTINELA_TELEGRAM_TOKEN` (do @BotFather) e `SENTINELA_TELEGRAM_CHAT`;
+  - ntfy (app gratuito): `SENTINELA_NTFY_URL=https://ntfy.sh/um-topico-dificil-de-adivinhar`;
+  - Discord, Slack ou qualquer webhook: `SENTINELA_WEBHOOK_URL` e `SENTINELA_WEBHOOK_FORMATO=discord|slack|json`.
+
+  O botão **Aviso de teste**, na página inicial do painel, confere de ponta a ponta que o celular recebe.
+- **Sem ruído:** ao ligar, o vigia lê o fim dos logs para ter contexto e não avisa de coisa velha. Daí em diante, um aviso por história (caso aberto, invasão comprovada, fase nova, IP novo, dados saindo), nunca um por linha. A cada 12 h o motor recomeça do fim dos logs, com memória limitada, e lembra o que já avisou.
+
+Rodar o instalador sem `--vigia` volta ao modo demonstração e desliga a leitura dos logs.
+
 ## Operação
 
 ```bash

@@ -49,6 +49,32 @@ Um segundo cenário, **invasão pelo site** (portal de matrículas de uma escola
 
 O relatório recomenda tirar o script do ar, cortar a saída para o servidor externo, apagar a linha do cron sem travar a conta do site e avaliar a comunicação à ANPD (LGPD, art. 48).
 
+## Ao vivo: de olho no servidor, com aviso no celular
+
+O Sentinela não serve só para depois do estrago. Instalado no servidor, ele segue o `auth.log`, o `syslog` e o access log do nginx/apache (ou o journald, onde não há `auth.log`) em tempo real. Cada linha passa pela mesma Guarda, e ele **avisa no celular quando a história muda**: caso aberto, invasão comprovada, ataque avançando de fase, dados saindo. É um aviso por história, não por linha: no cenário do portal são 219 alertas e 8 avisos. Basta um comando, ele só lê os logs e não abre nenhuma porta.
+
+Cada aviso diz em português o que aconteceu, o que fazer agora e qual linha prova:
+
+> **🚨 Invasão pelo site (upload de web shell)**
+> Alguém enviou um arquivo pelo formulário `/matricula/documentos` e o servidor o executou como programa: é um web shell, controle do servidor pelo navegador.
+> **Faça agora:** 1. Tire do ar `/uploads/matriculas/2026/comprovante_7731.php` · 2. Bloqueie 203.0.113.88 no firewall · 3. Corte a saída para 198.51.100.9
+> **Prova:** `ev_01126`
+
+Os canais disponíveis são Telegram, ntfy (app gratuito), Discord, Slack ou qualquer webhook.
+
+```bash
+git clone https://github.com/cuLasss/sentinela && sudo bash sentinela/deploy/instalar.sh --vigia
+```
+
+O comando não usa `curl | bash`, de propósito: o próprio Sentinela trata `curl … | sh` como sinal de invasão. Você lê o script antes de rodar. Ao ligar, o vigia lê o fim dos logs para ter contexto (a força bruta que começou antes) sem avisar de coisa velha; daí em diante avisa só o que for novo. Os detalhes estão em [`deploy/`](deploy).
+
+**Laboratório ao vivo.** Na demonstração não é preciso instalar nada. O cenário sintético chega linha a linha num relógio acelerado e o motor processa cada linha na hora. Quando a Guarda vê algo, o relógio entra em câmera lenta sozinho. A tela mostra três colunas:
+- o servidor, com as linhas chegando;
+- o que o Sentinela vê, com o caso se montando;
+- o celular do dono, recebendo os avisos.
+
+A latência é medida da linha ao aviso e fica em dezenas de milissegundos. Um diário mostra o que a Guarda decidiu **não** avisar, e por quê.
+
 ## Por que confiar no resultado
 
 | | |
@@ -65,6 +91,7 @@ O relatório recomenda tirar o script do ar, cortar a saída para o servidor ext
 ```mermaid
 flowchart LR
   A[auth.log · syslog · journald<br/>access.log · .csv · .zip] --> B[Parser em streaming<br/>fuso → UTC, merge entre fontes]
+  L[Ao vivo: seguidor de logs<br/>tail -F, rotação, journald] --> C
   B --> C[Normalizador<br/>IP, usuário, comando, fase, MITRE]
   C --> D[Índices<br/>atores · sessões de login · assinaturas]
   C --> E[Guarda<br/>regras YAML → alertas → casos]
@@ -75,6 +102,7 @@ flowchart LR
   G --> I[Auditoria automática]
   H --> I
   I --> J[Relatório com citação à linha crua]
+  E --> N[Aviso por história<br/>Telegram · ntfy · webhook]
 ```
 
 | Etapa | Código | O que faz |
@@ -85,6 +113,8 @@ flowchart LR
 | Guarda | [`security/guard.js`](backend/src/security/guard.js) · [`backend/rules/`](backend/rules) | Correlação estilo Sigma 2 (`event_count`, `value_count`, `temporal_ordered`). Alertas com IP, sessão, conta, servidor externo citado em comando ou script do site em comum viram um caso. |
 | Contexto | [`pipeline/context.js`](backend/src/pipeline/context.js) | O menor contexto que ainda responde à pergunta, dentro do orçamento de tokens, com as lacunas declaradas. |
 | Relatório | [`report/deterministic.js`](backend/src/report/deterministic.js) · [`ai/prompt-analise.js`](backend/src/ai/prompt-analise.js) · [`ai/report-quality.js`](backend/src/ai/report-quality.js) | Relatório por regras ou pelos agentes Analista e Revisor; a auditoria confere citações, seções e hipóteses antes de mostrar. |
+| Motor | [`pipeline/engine.js`](backend/src/pipeline/engine.js) | Um motor só para o upload, o laboratório e o vigia: alimentado evento a evento, com "fotos" do resultado que não destroem o estado. |
+| Ao vivo | [`live/`](backend/src/live) | Laboratório (relógio acelerado com câmera lenta automática), modo vigia (seguidor de logs com rotação e journald) e aviso por história. |
 
 **Escala:** 1.019.026 linhas (180 MB) são analisadas em cerca de 25 segundos num notebook, com pico de ~550 MB de memória. A versão rápida do cenário (53 mil linhas) leva ~2 segundos.
 
@@ -144,7 +174,7 @@ Basta salvar o arquivo em `backend/rules/`. Uma regra inválida derruba a análi
 ## Testes
 
 ```bash
-cd backend && npm test    # 44 testes
+cd backend && npm test    # 49 testes
 ```
 
 Os testes cobrem:
@@ -152,6 +182,8 @@ Os testes cobrem:
 - o isolamento do contexto não confiável nos dois protocolos;
 - o normalizador e cada regra da Guarda;
 - a história inteira dos dois cenários de demonstração (invasão pelo SSH e invasão pelo site);
+- o laboratório ao vivo (termina igual ao upload, com os avisos da história) e o modo vigia de ponta a ponta (histórico lido em silêncio, aviso do que é novo, rotação do log);
+- falsos positivos conhecidos: log só com tentativas não vira "incidente confirmado" e site que responde 200 para tudo não vira web shell;
 - o modo degradado com um provedor de IA fora do ar;
 - uma guarda que falha se vocabulário de outro domínio ou identificador de terceiros voltar ao código.
 
