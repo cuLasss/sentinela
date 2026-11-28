@@ -45,12 +45,33 @@ test('laboratorio ao vivo: o cenario chega linha a linha e termina igual ao uplo
 
   assert.equal(fim.motivo, 'concluido');
   assert.equal(fim.lab.lines, 129_924);
-  const kinds = client.events.filter((e) => e.type === 'aviso').map((e) => e.aviso.kind);
+  const todos = client.events.filter((e) => e.type === 'aviso').map((e) => e.aviso);
+  // o ultimo e o resumo do periodo (o que o modo vigia manda toda segunda)
+  const resumo = todos.at(-1);
+  assert.equal(resumo.kind, 'resumo');
+  assert.match(resumo.title, /Resumo do período/);
+  assert.match(resumo.body, /linhas de log analisadas/);
+  assert.match(resumo.body, /tentativas? de login no SSH/);
+  assert.match(resumo.body, /avisos? enviados?:/);
+  assert.equal(resumo.severity, 'critica', 'o periodo teve invasao: o resumo nao diz que esta tudo bem');
+  const avisos = todos.filter((a) => a.kind !== 'resumo');
+  const kinds = avisos.map((a) => a.kind);
   assert.ok(kinds.includes('caso') || kinds.includes('invasao'), `avisos: ${kinds}`);
   assert.ok(kinds.includes('dados'), 'a saida dos documentos tem aviso proprio');
   assert.ok(kinds.length <= 10, 'um aviso por historia, nao por linha');
-  const avisos = client.events.filter((e) => e.type === 'aviso').map((e) => e.aviso);
   assert.ok(avisos.every((a) => a.actions.length >= 2 && a.evidence.length >= 1));
+
+  // o link do resultado: assinado, abre igual, sem log cru e sem nada guardado
+  const { labSummary, signResult, openResult } = await import('../src/live/share.js');
+  const token = signResult(labSummary(L));
+  assert.ok(token.length < 6_000, `link de ${token.length} caracteres`);
+  const r = openResult(token);
+  assert.equal(r.linhas, 129_924);
+  assert.equal(r.alertas, 221);
+  assert.equal(r.avisos_total, avisos.length);
+  assert.equal(r.veredito.tipo, 'incidente_confirmado');
+  assert.ok(r.avisos.every((a) => a.prova.every((p) => /^[\w./-]+:\d+$/.test(p.ref))));
+  assert.equal(r.caso.fases.length, 8);
   // o diario mostra o que NAO virou aviso: ruido e a pane operacional
   const notas = client.events.filter((e) => e.type === 'nota').map((e) => e.nota.tipo);
   assert.ok(notas.includes('operacional') && notas.includes('ruido'));

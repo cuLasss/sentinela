@@ -26,6 +26,9 @@ import { mountSessionReportRoutes } from './routes/session-report.js';
 import { mountProfileRoutes } from './routes/profiles.js';
 import * as profiles from './ssh/profiles.js';
 import { PROVIDERS } from './ai/providers.js';
+import { startSampler, snapshot as statsSnapshot } from './stats.js';
+import { labCount } from './live/lab.js';
+import { count as analysesOpen } from './pipeline/analysis.js';
 
 const PORT = Number(process.env.PORT ?? 4000);
 const app = express();
@@ -44,8 +47,11 @@ app.use((req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'no-referrer');
   res.setHeader('X-Frame-Options', 'DENY');
-  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=(), usb=(), browsing-topics=()');
   res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
+  res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+  // a demonstracao publica so existe em HTTPS (o tunel da Cloudflare): o navegador nunca tenta HTTP
+  if (PUBLIC_DEMO) res.setHeader('Strict-Transport-Security', 'max-age=31536000');
   if (!req.path.startsWith('/api/')) res.setHeader('Content-Security-Policy', CSP);
   next();
 });
@@ -98,6 +104,12 @@ app.post('/api/analysis/:id/chat', limit('chat', 60, 600_000));
 app.post('/api/lab', limit('laboratorio', 12, 600_000));
 app.post('/api/lab/:id/controle', limit('controle', 300, 600_000));
 app.post('/api/vigia/teste', limit('aviso-teste', 10, 600_000));
+app.post('/api/vigia/resumo', limit('aviso-teste', 10, 600_000));
+// link de resultado: assinar custa um HMAC; abrir, um HMAC e um inflate limitado
+app.post('/api/lab/:id/compartilhar', limit('compartilhar', 30, 600_000));
+app.post('/api/resultado', limit('resultado', 120, 600_000));
+// a pagina de transparencia pergunta a cada 5 s
+app.get('/api/status', limit('status', 60, 60_000, { anyMethod: true }));
 app.post('/api/lab/:id/celular', limit('celular', 6, 600_000));
 // evidencia clicavel le arquivo do disco: generoso para quem clica, curto para quem martela
 app.get('/api/analysis/:id/raw', limit('evidencia', 240, 60_000, { anyMethod: true }));
@@ -122,6 +134,29 @@ const ok = (res, data) => res.json({ ok: true, ...data });
 const fail = (res, code, message) => res.status(code).json({ ok: false, error: message });
 
 app.get('/api/health', (_req, res) => ok(res, { sessions: pool.list().length }));
+
+/**
+ * Transparencia: quanto o Sentinela gasta desta maquina agora, o teto do servico
+ * e o que ja passou por aqui. So numeros agregados (nada de IP, host ou caminho).
+ */
+app.get('/api/status', (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  ok(res, { status: statsSnapshot({ analysesOpen: analysesOpen(), labsRunning: labCount() }) });
+});
+
+/** Como reportar uma falha de seguranca (RFC 9116). */
+app.get('/.well-known/security.txt', (_req, res) => {
+  res.type('text/plain; charset=utf-8').send(
+    [
+      '# Achou uma falha no Sentinela? Obrigado. Conte em particular:',
+      'Contact: https://github.com/cuLasss/sentinela/security/advisories/new',
+      'Policy: https://github.com/cuLasss/sentinela/blob/main/SECURITY.md',
+      'Preferred-Languages: pt, en',
+      'Expires: 2027-11-30T23:59:59.000Z',
+      '',
+    ].join('\n'),
+  );
+});
 
 /** Catalogo de provedores BYOK — o front monta o seletor a partir daqui. */
 app.get('/api/providers', (_req, res) => ok(res, { providers: catalog(), default: DEFAULT_PROVIDER }));
@@ -477,6 +512,7 @@ if (existsSync(join(DIST, 'index.html'))) {
 }
 
 const server = createServer(app);
+startSampler();
 
 /**
  * WebSocket so pras metricas do poll. O chat vai por SSE porque e unidirecional

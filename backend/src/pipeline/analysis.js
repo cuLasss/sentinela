@@ -25,6 +25,7 @@ import { openSource } from './generic.js';
 import { createEngine } from './engine.js';
 import { buildIncidentContext, renderContextForPrompt, fontesDoPrompt } from './context.js';
 import { loadRules, ruleMeta } from '../security/guard.js';
+import { recordRun } from '../stats.js';
 
 // regras carregadas uma vez; regra quebrada derruba a analise com a mensagem do
 // arquivo (melhor que detectar menos em silencio)
@@ -407,6 +408,7 @@ export async function run(a, { environment = {}, budgetTokens, silent = false } 
     rebuildContext(a, { budgetTokens });
     a.status = 'ready';
     a.updated_at = new Date().toISOString();
+    recordRun({ lines: lines.lines, ms: Date.now() - prog.started_at });
     if (silent) a.report = null; // relatorio antigo descreve um lote que nao existe mais
   } catch (err) {
     a.status = 'error';

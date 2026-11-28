@@ -12,6 +12,10 @@
  * limitada — e o notificador lembra o que ja avisou. A evidencia de um arquivo
  * que o logrotate girou vem da memoria recente, nunca do arquivo novo no disco.
  *
+ * Toda segunda as 9h (SENTINELA_RESUMO=semanal|diario|0) chega o resumo: quanto
+ * ruido foi filtrado, de quantos IPs, as contas e caminhos mais visados e quanto
+ * o proprio Sentinela gastou da maquina. Semana em silencio tambem e noticia.
+ *
  * So le: nenhuma linha e alterada, nenhum comando e executado no servidor.
  */
 
@@ -23,6 +27,8 @@ import { createEngine } from '../pipeline/engine.js';
 import { createLineParser } from '../pipeline/generic.js';
 import { followFile, followJournal } from './follow.js';
 import { createNotifier, channelsFromEnv } from './notify.js';
+import { createDigest, nextDue } from './digest.js';
+import { createMeter, recordNotice } from '../stats.js';
 
 const TICK_MS = 2_000;
 const RESTART_MS = 12 * 3_600_000;
@@ -34,6 +40,7 @@ const GENERATIONS_KEPT = 2;
 // ao ligar: o que aconteceu nos ultimos 15 min de log ainda e noticia (o dono
 // instalou agora porque desconfiou); o resto do historico so ensina o contexto
 const FRESH_ON_BOOT_MS = 15 * 60_000;
+const DIGEST_CHECK_MS = 60_000;
 const CANDIDATES = ['/var/log/auth.log', '/var/log/secure', '/var/log/syslog', '/var/log/messages', '/var/log/nginx/access.log', '/var/log/apache2/access.log', '/var/log/httpd/access_log'];
 
 const readable = (p) => {
@@ -59,6 +66,17 @@ export function resolveSources(spec = 'auto') {
   return hasAuth ? { files, journal: false } : { files: files.filter((p) => !/syslog|messages/.test(p)), journal: true };
 }
 
+/** Quando mandar o resumo: semanal (padrao, segunda 9h), diario ou desligado. */
+export function digestConfig(env = process.env) {
+  const raw = String(env.SENTINELA_RESUMO ?? 'semanal').toLowerCase();
+  const period = ['0', 'nao', 'não', 'desligado', 'off'].includes(raw) ? 'off' : raw === 'diario' || raw === 'diário' ? 'diario' : 'semanal';
+  const int = (v, lo, hi, dflt) => {
+    const x = Number.parseInt(v, 10);
+    return Number.isInteger(x) && x >= lo && x <= hi ? x : dflt;
+  };
+  return { period, weekday: int(env.SENTINELA_RESUMO_DIA, 0, 6, 1), hour: int(env.SENTINELA_RESUMO_HORA, 0, 23, 9) };
+}
+
 /** Nome de evidencia unico por arquivo: nginx/access.log e apache2/access.log nao viram o mesmo "access.log". */
 export function evidenceNames(paths) {
   const base = paths.map((p) => basename(p));
@@ -67,7 +85,7 @@ export function evidenceNames(paths) {
 
 let current = null;
 
-export function startVigia({ sources = process.env.SENTINELA_VIGIA_FONTES || 'auto', channels = channelsFromEnv(), link = process.env.SENTINELA_PUBLIC_URL || null, name = process.env.SENTINELA_VIGIA_NOME || hostname(), minSeverity = process.env.SENTINELA_VIGIA_MIN || 'alta', backfillBytes = 4 << 20, pollMs = 1_000, tickMs = TICK_MS } = {}) {
+export function startVigia({ sources = process.env.SENTINELA_VIGIA_FONTES || 'auto', channels = channelsFromEnv(), link = process.env.SENTINELA_PUBLIC_URL || null, name = process.env.SENTINELA_VIGIA_NOME || hostname(), minSeverity = process.env.SENTINELA_VIGIA_MIN || 'alta', backfillBytes = 4 << 20, pollMs = 1_000, tickMs = TICK_MS, digest = digestConfig() } = {}) {
   if (current) return current;
   const found = resolveSources(sources);
   if (!found.files.length && !found.journal) throw new Error('Nenhum log legível encontrado (adicione o usuário do Sentinela ao grupo adm)');
@@ -100,11 +118,20 @@ export function startVigia({ sources = process.env.SENTINELA_VIGIA_FONTES || 'au
     generation: 0,
     booting: true,
     silentBefore: Infinity,
+    digestConfig: digest,
+    digest: createDigest(),
+    meter: createMeter(),
+    digestDue: digest.period === 'off' ? null : nextDue(Date.now(), digest),
+    lastDigest: null,
   };
   v.notifier = createNotifier({
     channels,
     link,
     minSeverity,
+    onSent: (m) => {
+      v.digest.noteNotice(m);
+      if (m.kind !== 'resumo') recordNotice();
+    },
     onError: (canal, err) => {
       v.sendErrors.push({ canal, erro: String(err?.message ?? err).slice(0, 200), em: new Date().toISOString() });
       if (v.sendErrors.length > 20) v.sendErrors.shift();
@@ -172,6 +199,8 @@ export function startVigia({ sources = process.env.SENTINELA_VIGIA_FONTES || 'au
     if (!v.pending.length || !v.engine) return;
     const batch = v.pending.splice(0, v.pending.length).sort((x, y) => x.ts_ms - y.ts_ms);
     for (const ev of batch) v.engine.feed(ev);
+    // o resumo conta o que chega ao vivo; o historico relido ao (re)ligar ja foi contado
+    if (v.live) for (const ev of batch) v.digest.feed(ev);
     snapshot();
   }
 
@@ -218,9 +247,21 @@ export function startVigia({ sources = process.env.SENTINELA_VIGIA_FONTES || 'au
   v.restartTimer = setInterval(() => {
     v.ready = boot();
   }, RESTART_MS);
+  v.digestTimer = setInterval(() => {
+    if (v.digestDue === null || Date.now() < v.digestDue) return;
+    try {
+      sendDigest(v, { reset: true });
+    } catch (err) {
+      v.sendErrors.push({ canal: 'resumo', erro: err.message, em: new Date().toISOString() });
+    }
+    v.digestDue = nextDue(Date.now(), v.digestConfig);
+  }, DIGEST_CHECK_MS);
+  v.digestTimer.unref?.();
   v.stop = () => {
     clearInterval(v.timer);
     clearInterval(v.restartTimer);
+    clearInterval(v.digestTimer);
+    v.meter.stop();
     for (const f of v.followers) f.stop();
     current = null;
   };
@@ -229,6 +270,43 @@ export function startVigia({ sources = process.env.SENTINELA_VIGIA_FONTES || 'au
 }
 
 export const getVigia = () => current;
+
+const digestLabel = (v) => (v.digestConfig.period === 'diario' ? 'do dia' : 'da semana');
+const panelLink = (v) => (v.link ? `${v.link.replace(/\/$/, '')}/#/analise/${v.a.id}` : null);
+
+/** Monta e entrega o resumo; o agendado zera o periodo, o "mandar agora" nao. */
+function sendDigest(v, { reset = false } = {}) {
+  const msg = v.digest.build({ host: v.name, label: digestLabel(v), usage: v.meter.read(), link: panelLink(v) });
+  v.notifier.dispatch(msg);
+  v.notices.push(msg);
+  if (v.notices.length > 50) v.notices.splice(0, v.notices.length - 50);
+  v.lastDigest = { em: new Date().toISOString(), titulo: msg.title };
+  if (reset) {
+    v.digest.reset();
+    v.meter.reset();
+  }
+  return msg;
+}
+
+/** O resumo ate agora (sem enviar) e quando sai o proximo. */
+export function digestPreview() {
+  const v = current;
+  if (!v) throw Object.assign(new Error('O modo vigia está desligado neste servidor.'), { status: 404 });
+  return {
+    periodo: v.digestConfig.period,
+    proximo: v.digestDue ? new Date(v.digestDue).toISOString() : null,
+    ultimo: v.lastDigest,
+    previa: v.digest.build({ host: v.name, label: digestLabel(v), usage: v.meter.read(), link: panelLink(v) }),
+  };
+}
+
+/** Manda o resumo agora, sem zerar a semana (conferir que chega no celular). */
+export function digestNow() {
+  const v = current;
+  if (!v) throw Object.assign(new Error('O modo vigia está desligado neste servidor.'), { status: 404 });
+  if (!v.channels.length) throw Object.assign(new Error('Nenhum canal de aviso configurado (Telegram, ntfy ou webhook).'), { status: 400 });
+  return sendDigest(v, { reset: false });
+}
 
 export function vigiaStatus() {
   const v = current;
@@ -250,6 +328,8 @@ export function vigiaStatus() {
     avisos: v.notices.slice(-10),
     canais: v.channels.map((c) => c.name),
     erros_envio: v.sendErrors.slice(-5),
+    resumo: { periodo: v.digestConfig.period, proximo: v.digestDue ? new Date(v.digestDue).toISOString() : null, ultimo: v.lastDigest, ...v.digest.numbers() },
+    consumo: v.meter.read(),
   };
 }
 

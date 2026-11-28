@@ -15,25 +15,17 @@
  */
 
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
-import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { randomBytes, randomUUID, createCipheriv, createDecipheriv, scryptSync } from 'node:crypto';
+import { appSecret, DATA_DIR as DIR } from '../security/secret.js';
 
-const DIR = process.env.SENTINELA_DATA ?? fileURLToPath(new URL('../../data/', import.meta.url));
 const FILE = join(DIR, 'profiles.json');
-const SECRET_FILE = join(DIR, '.secret');
 
 let key = null;
 function masterKey() {
   if (key) return key;
-  mkdirSync(DIR, { recursive: true });
-  let secret = process.env.SENTINELA_SECRET;
-  if (!secret) {
-    if (!existsSync(SECRET_FILE)) writeFileSync(SECRET_FILE, randomBytes(32).toString('hex'), { mode: 0o600 });
-    secret = readFileSync(SECRET_FILE, 'utf8').trim();
-  }
-  key = scryptSync(secret, 'sentinela-profiles-v1', 32);
+  // o mesmo segredo de antes (mesmo arquivo, mesma derivacao): perfis salvos continuam abrindo
+  key = scryptSync(appSecret(), 'sentinela-profiles-v1', 32);
   return key;
 }
 

@@ -83,7 +83,7 @@ function mergeRecords(into, other) {
  * avisado e devolve SO o que e novo. Caso que cresce por uniao de alertas
  * continua sendo o mesmo caso (a chave e qualquer alerta ja avisado).
  */
-export function createNotifier({ minSeverity = 'alta', channels = [], link = null, onError = () => {} } = {}) {
+export function createNotifier({ minSeverity = 'alta', channels = [], link = null, onError = () => {}, onSent = () => {} } = {}) {
   // chave ESTAVEL do alerta (regra + entidade + inicio): sobrevive a reconstrucao do
   // motor no modo vigia, entao um caso antigo nunca e avisado de novo
   const keyOf = (a) => `${a.rule_id}|${a.entity ?? ''}|${a.first_ts}`;
@@ -130,8 +130,17 @@ export function createNotifier({ minSeverity = 'alta', channels = [], link = nul
     };
   }
 
+  /** Entrega a todos os canais (e lembra o que saiu). */
+  function dispatch(msg) {
+    sent.push(msg);
+    if (sent.length > MAX_SENT) sent.splice(0, sent.length - MAX_SENT);
+    onSent(msg);
+    for (const ch of channels) ch.send(msg).catch((err) => onError(ch.name, err));
+  }
+
   return {
     sent,
+    dispatch,
     /** Canal que entra no meio do caminho (o celular de quem assiste ao laboratorio). */
     addChannel(ch) {
       channels.push(ch);
@@ -193,11 +202,7 @@ export function createNotifier({ minSeverity = 'alta', channels = [], link = nul
       while (byAlert.size > MAX_KEYS) byAlert.delete(byAlert.keys().next().value);
       if (silent) return [];
       const fresh = silentBefore === null ? out : out.filter((m) => m.ts_log && Date.parse(m.ts_log) >= silentBefore);
-      for (const msg of fresh) {
-        sent.push(msg);
-        for (const ch of channels) ch.send(msg).catch((err) => onError(ch.name, err));
-      }
-      if (sent.length > MAX_SENT) sent.splice(0, sent.length - MAX_SENT);
+      for (const msg of fresh) dispatch(msg);
       return fresh;
     },
   };
@@ -231,10 +236,18 @@ export function ntfy(url, token = null) {
   const u = new URL(url);
   const topic = u.pathname.replace(/^\/+|\/+$/g, '');
   const priority = { critica: 5, alta: 4, media: 3 };
+  // o icone do app: sirene para ataque, grafico para o resumo, ok para o teste
+  const tags = { resumo: ['bar_chart'], teste: ['white_check_mark'] };
+  const text = (msg) => {
+    const out = [msg.body];
+    if (msg.actions?.length) out.push('', 'Faça agora:', ...msg.actions.map((a, i) => `${i + 1}. ${a}`));
+    if (msg.proof?.length) out.push('', `Prova: ${msg.proof.map((p) => p.ref).join(', ')}`);
+    return out.join('\n');
+  };
   return {
     name: 'ntfy',
     send: (msg) =>
-      post(`${u.origin}/`, { topic, title: msg.title, message: [msg.body, '', 'Faça agora:', ...msg.actions.map((a, i) => `${i + 1}. ${a}`), ...(msg.proof?.length ? ['', `Prova: ${msg.proof.map((p) => p.ref).join(', ')}`] : [])].join('\n'), priority: priority[msg.severity] ?? 3, tags: ['rotating_light'], ...(msg.link ? { click: msg.link } : {}) }, token ? { Authorization: `Bearer ${token}` } : {}),
+      post(`${u.origin}/`, { topic, title: msg.title, message: text(msg), priority: msg.kind === 'resumo' ? 2 : priority[msg.severity] ?? 3, tags: tags[msg.kind] ?? ['rotating_light'], ...(msg.link ? { click: msg.link } : {}) }, token ? { Authorization: `Bearer ${token}` } : {}),
   };
 }
 

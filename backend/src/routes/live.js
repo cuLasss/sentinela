@@ -4,6 +4,8 @@
  *   POST /api/lab                     comeca um laboratorio (cenario sintetico)
  *   GET  /api/lab/:id/stream          SSE: foto inteira e depois os incrementos
  *   POST /api/lab/:id/controle        pausar, tocar, velocidade, pular para o fim, encerrar
+ *   POST /api/lab/:id/compartilhar    link assinado com o resultado da rodada (nada fica guardado)
+ *   POST /api/resultado               abre um link de resultado (confere a assinatura)
  *
  * O laboratorio e tambem uma analise comum (mesmo id): depois do fim, relatorio,
  * evidencia clicavel e perguntas funcionam pelas rotas de /api/analysis.
@@ -12,6 +14,7 @@
 import { startLab, getLab, subscribe, control, describeLab, attachPhone, canSubscribe } from '../live/lab.js';
 import { capacityError } from './analysis.js';
 import { openSse } from './sse.js';
+import { labSummary, signResult, openResult } from '../live/share.js';
 
 const ok = (res, data) => res.json({ ok: true, ...data });
 const fail = (res, code, message) => res.status(code).json({ ok: false, error: message });
@@ -49,6 +52,23 @@ export function mountLiveRoutes(app) {
   app.post('/api/lab/:id/celular', (req, res) => {
     try {
       ok(res, { celular: attachPhone(getLab(req.params.id)) });
+    } catch (err) {
+      fail(res, err.status ?? 400, err.message);
+    }
+  });
+
+  // o resultado viaja no proprio link: o servidor assina e esquece
+  app.post('/api/lab/:id/compartilhar', (req, res) => {
+    try {
+      ok(res, { token: signResult(labSummary(getLab(req.params.id))) });
+    } catch (err) {
+      fail(res, err.status ?? 400, err.message);
+    }
+  });
+
+  app.post('/api/resultado', (req, res) => {
+    try {
+      ok(res, { resultado: openResult(req.body?.token) });
     } catch (err) {
       fail(res, err.status ?? 400, err.message);
     }

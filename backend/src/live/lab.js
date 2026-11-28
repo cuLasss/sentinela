@@ -18,6 +18,8 @@ import * as an from '../pipeline/analysis.js';
 import { scenarioPaths } from '../demo/scenarios.js';
 import { randomBytes } from 'node:crypto';
 import { createNotifier, ntfy } from './notify.js';
+import { createDigest } from './digest.js';
+import { recordLab, recordNotice } from '../stats.js';
 
 const TICK_MS = 100;
 // segundos de log por segundo de relogio
@@ -263,6 +265,8 @@ async function tick(lab) {
       // na tela, a linha sem o carimbo de data (a hora ja tem coluna propria)
       const raw = ev.message ?? ev.line;
       lab.engine.feed(ev);
+      // o resumo do periodo comeca na primeira linha do log (o relogio da simulacao)
+      (lab.digest ??= createDigest({ now: () => lab.clock ?? ev.ts_ms })).feed(ev);
       fed += 1;
       lastTs = ev.ts_ms;
       const kind = kindOf(ev);
@@ -350,6 +354,25 @@ async function finish(lab, reason, shown = []) {
     lab.a.status = 'error';
     lab.a.error = err.message;
   }
+  if (reason === 'concluido' && lab.a.status === 'ready') {
+    recordLab({ lines: lab.lines });
+    // o resumo que o modo vigia manda toda segunda, aqui sobre o periodo simulado
+    try {
+      const ctx = lab.a.context;
+      const host = ctx.cases?.[0]?.entities.hosts[0] ?? ctx.environment?.hosts?.[0]?.host ?? null;
+      const to = Date.parse(ctx.window?.to ?? '') || lab.clock || Date.now();
+      if (lab.digest) {
+        const msg = lab.digest.build({ host, label: 'do período', to, tz: 'UTC', footer: 'No modo vigia, este resumo chega toda segunda às 9h, com o quanto o Sentinela gastou da máquina.' });
+        msg.id = `av_resumo_${lab.id}`;
+        msg.latency_ms = null;
+        lab.notifier.dispatch(msg);
+        lab.notices.push(msg);
+        emit(lab, 'aviso', { aviso: msg });
+      }
+    } catch (err) {
+      console.error(`laboratorio ${lab.id}: resumo: ${err.message}`);
+    }
+  }
   emit(lab, 'fim', { lab: describeLab(lab), linhas: shown, contadores: counters(lab), motivo: reason });
   for (const res of lab.subs) if (writable(res)) res.end();
   lab.subs.clear();
@@ -364,6 +387,7 @@ async function finish(lab, reason, shown = []) {
   lab.seenAlerts.clear();
   lab.seenAttack.clear();
   lab.noteByAlert.clear();
+  lab.digest = null;
   setTimeout(() => labs.delete(lab.id), 10 * 60_000).unref();
 }
 
@@ -433,7 +457,8 @@ function launch(a, { scenarioId, scenario, opened, owner }) {
     view: null,
     viewSig: null,
     lastViewWall: 0,
-    notifier: createNotifier({ minSeverity: 'alta' }),
+    notifier: null,
+    digest: null,
     notices: [],
     recent: [],
     arrivals: new Map(),
@@ -448,6 +473,13 @@ function launch(a, { scenarioId, scenario, opened, owner }) {
     reason: null,
     sources: () => opened.map((o) => ({ file: o.stats.file, format: o.format, lines: o.stats.lines, records: o.stats.records, orphans: o.stats.orphans, synthetic_timestamps: 0 })),
   };
+  lab.notifier = createNotifier({
+    minSeverity: 'alta',
+    onSent: (m) => {
+      lab.digest?.noteNotice(m);
+      if (m.kind !== 'resumo') recordNotice();
+    },
+  });
   labs.set(lab.id, lab);
   lab.timer = setInterval(() => {
     tick(lab).catch((err) => {

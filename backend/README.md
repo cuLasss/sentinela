@@ -36,7 +36,10 @@ npm test          # 57 testes
 | `POST /api/analysis/:id/report` | Relatório em SSE: regras (sem chave) ou Analista → Revisor, sempre auditado |
 | `POST /api/analysis/:id/chat` | Pergunta livre sobre o caso, em SSE |
 | `POST /api/lab` · `GET /api/lab/:id/stream` · `POST /api/lab/:id/controle` | Laboratório ao vivo: começa a simulação, assiste por SSE (linhas, contadores, caso, avisos, diário) e controla (pausar, velocidade, pular, encerrar — quem sai da tela libera a máquina na hora) |
+| `POST /api/lab/:id/compartilhar` · `POST /api/resultado` | Link do resultado de uma rodada: o resultado viaja dentro do link, assinado (HMAC-SHA256); o servidor não guarda nada e recusa link alterado |
 | `GET /api/vigia` · `POST /api/vigia/teste` | Modo vigia (só instalação privada): estado das fontes seguidas e aviso de teste aos canais |
+| `GET /api/vigia/resumo` · `POST /api/vigia/resumo` | O resumo da semana até agora (tentativas, varreduras, IPs, contas e caminhos mais visados, consumo do Sentinela) e envio na hora, sem zerar a semana |
+| `GET /api/status` | Transparência: CPU e memória do processo medidas a cada 5 s, teto do serviço (cgroup) e o que já passou por aqui. Só números agregados |
 | `GET /api/analysis/:id/report.md` · `.docx` · `.print` | Exportação |
 
 ## Variáveis
