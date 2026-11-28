@@ -24,7 +24,7 @@ import { pipeline } from 'node:stream/promises';
 import { openSource } from './generic.js';
 import { createBurstSessionizer, createSignatureIndex } from './sessionize.js';
 import { buildIncidentContext, renderContextForPrompt, fontesDoPrompt } from './context.js';
-import { normalizeEvent } from '../security/normalize.js';
+import { normalizeEvent, STAGES } from '../security/normalize.js';
 import { createActorIndex } from '../security/entities.js';
 import { createLoginTracker } from '../security/logins.js';
 import { createGuard, loadRules, ruleMeta } from '../security/guard.js';
@@ -438,13 +438,20 @@ export async function run(a, { environment = {}, budgetTokens, silent = false } 
     // nenhuma falha de senha (ex.: quem entra pela porta dos fundos criada antes)
     const g = guard.end();
     const caseIps = new Set(g.cases.flatMap((c) => c.entities.ips));
+    const loginsRes = logins.end();
+    // as fases do caso incluem o que foi feito DENTRO das sessoes do invasor,
+    // nao so o que disparou regra (um "id" de reconhecimento e descoberta)
+    for (const c of g.cases) {
+      const extra = loginsRes.sessions.filter((s) => c.entities.logins.includes(s.id)).flatMap((s) => s.stages);
+      c.stages = STAGES.filter((st) => c.stages.includes(st) || extra.includes(st));
+    }
     a.result = {
       totals,
       sources,
       window: { from: iso(first), to: iso(last) },
       groups: index.groups(),
       actors: actors.result({ invaders: caseIps }),
-      logins: logins.end(),
+      logins: loginsRes,
       bursts: bursts.end(),
       alerts: g.alerts,
       cases: g.cases,

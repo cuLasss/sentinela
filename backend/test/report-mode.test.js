@@ -45,7 +45,7 @@ test('relatorio por regras: nove cabecalhos, citacoes validas e auditoria aprova
   const { markdown } = buildRuleReport(a.context);
   const q = auditReport(markdown, a.context);
   assert.equal(q.grade, 'aprovado', [...q.errors, ...q.warnings].join('; '));
-  assert.match(markdown, /Severidade do incidente: critica/);
+  assert.match(markdown, /Severidade do incidente: crítica/);
   assert.match(markdown, /Veredito: incidente confirmado/);
   assert.match(markdown, /\*\*ACESSO\*\*/);
   assert.match(markdown, /Causa \/ falha/);

@@ -30,6 +30,7 @@ const VERDICT_TEXT = {
   problema_operacional: 'problema operacional',
   sem_sinal: 'sem sinal de incidente',
 };
+const SEV_PT = { critica: 'crítica', alta: 'alta', media: 'média', baixa: 'baixa' };
 const FAILS = new Set(['auth.ssh.failed', 'auth.ssh.max_attempts']);
 const ACCEPTED = new Set(['auth.ssh.accepted', 'auth.ssh.root_accepted']);
 
@@ -78,7 +79,7 @@ export function buildRuleReport(ctx) {
 
   // ─────────────────────────────── resumo ────────────────────────────────────
   const as = ctx.assessment;
-  const resumo = [`Severidade do incidente: ${as.severity}`, `Veredito: ${VERDICT_TEXT[as.verdict]}`, ''];
+  const resumo = [`Severidade do incidente: ${SEV_PT[as.severity] ?? as.severity}`, `Veredito: ${VERDICT_TEXT[as.verdict]}`, ''];
   if (lead) {
     const acc = firstAccess ? ev(firstAccess) : null;
     const invaderActor = acc ? ctx.actors.find((a) => a.ip === acc.src_ip) : null;

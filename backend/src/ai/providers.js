@@ -162,5 +162,6 @@ export const catalog = () =>
     defaultModel: p.defaultModel,
     models: p.models,
     needsBaseURL: p.protocol === 'openai' && !p.baseURL,
+    keyOptional: Boolean(p.keyOptional),
     supportsCaching: p.supportsCaching,
   }));

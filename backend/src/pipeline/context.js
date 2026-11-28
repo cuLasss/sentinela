@@ -59,9 +59,14 @@ export function assess({ actors, logins, bursts, alerts = [], cases = [] }) {
   if (invasores.length || cases.some((c) => c.severity === 'critica') || attackAlerts.some((al) => al.severity === 'critica')) {
     verdict = 'incidente_confirmado';
     severity = [...stages].some((s) => severeStages.has(s)) ? 'critica' : 'alta';
-    if (cases.length) why.push(`${cases.length} caso(s) aberto(s) pela Guarda: ${cases.map((c) => `${c.title} (${c.severity})`).join('; ')}`);
-    if (invasores.length) why.push(`${invasores.length} ator(es) com tentativa sistemática seguida de acesso`);
-    if (suspicious.length) why.push(`${suspicious.length} sessão(ões) de login com comandos suspeitos (fases: ${[...stages].map((s) => STAGE_LABEL[s] ?? s).join(', ')})`);
+    const lead = cases[0];
+    if (lead) {
+      const hosts = lead.entities.hosts.length ? ` em ${lead.entities.hosts.join(', ')}` : '';
+      const more = cases.length > 1 ? ` (e mais ${cases.length - 1} caso${cases.length > 2 ? 's' : ''})` : '';
+      why.push(`${lead.title}${hosts}: ${lead.stages.length} de 7 fases do ataque observadas, ${lead.entities.ips.length} IP${lead.entities.ips.length > 1 ? 's' : ''} envolvido${lead.entities.ips.length > 1 ? 's' : ''}${more}.`);
+    }
+    if (invasores.length) why.push(`${invasores.length} ${invasores.length > 1 ? 'atores obtiveram' : 'ator obteve'} acesso depois de tentativas sistemáticas`);
+    if (suspicious.length) why.push(`${suspicious.length} ${suspicious.length > 1 ? 'sessões' : 'sessão'} de login com comandos suspeitos (fases: ${[...stages].map((s) => STAGE_LABEL[s] ?? s).join(', ')})`);
   } else if (suspicious.length) {
     verdict = 'atividade_suspeita';
     severity = [...stages].some((s) => severeStages.has(s)) ? 'alta' : 'media';

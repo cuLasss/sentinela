@@ -66,7 +66,7 @@ test('amostra: a Guarda abre um caso com a cadeia do ataque em ordem', async () 
   assert.equal(o.cases.length, 1);
   const c = o.cases[0];
   assert.equal(c.severity, 'critica');
-  assert.deepEqual(c.stages, ['acesso_inicial', 'execucao', 'escalada', 'evasao']);
+  assert.deepEqual(c.stages, ['acesso_inicial', 'execucao', 'descoberta', 'escalada', 'evasao']);
   assert.deepEqual(c.entities.ips, ['203.0.113.47']);
   assert.deepEqual(c.entities.users.sort(), ['deploy', 'sysupd']);
   // o alerta de forca bruta cita o login aceito como evidencia
@@ -89,7 +89,7 @@ test('cenario completo (versao rapida): ataque, porta dos fundos e ruido separad
   assert.equal(o.cases.length, 1, 'o ruido nao pode abrir caso');
   const c = o.cases[0];
   assert.deepEqual(c.entities.ips.sort(), ['198.51.100.77', '203.0.113.47']);
-  assert.deepEqual(c.stages, ['reconhecimento', 'acesso_inicial', 'execucao', 'escalada', 'persistencia', 'evasao']);
+  assert.deepEqual(c.stages, ['reconhecimento', 'acesso_inicial', 'execucao', 'descoberta', 'escalada', 'persistencia', 'evasao']);
   const noCaso = new Set(c.alerts.map((id) => o.alerts.find((al) => al.id === id).rule_id));
   for (const r of ['prompt-injection', 'conta-criada-usada', 'ssh-forca-bruta-com-acesso']) assert.ok(noCaso.has(r), `${r} fora do caso`);
   // a rajada de 502 do deploy e operacional e fica fora do caso
