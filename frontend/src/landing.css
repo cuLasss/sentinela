@@ -27,9 +27,9 @@
   isolation: isolate;
   display: grid;
   place-items: center;
-  min-height: calc(100svh - 62px);
+  min-height: calc(92svh - 62px);
   margin-top: -62px;
-  padding: 110px 0 104px;
+  padding: 104px 0 96px;
   overflow: hidden;
 }
 .ld-rain,
@@ -547,10 +547,331 @@
   transform: none;
 }
 
+/* ─────────────────────────────── 01 teste aqui ─────────────────────────────── */
+.ld-try {
+  padding-top: clamp(56px, 7vw, 88px);
+}
+.ld-try .ld-p {
+  margin-bottom: 26px;
+}
+.pg {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  align-items: start;
+  gap: 18px;
+}
+.pg-in,
+.pg-out {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+.pg-examples {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.pg-ex {
+  padding: 6px 11px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: 13px;
+  cursor: pointer;
+}
+.pg-ex:hover {
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+.pg-ex.on {
+  border-color: color-mix(in srgb, var(--brand) 55%, var(--border));
+  background: var(--brand-soft);
+  color: var(--text);
+  font-weight: 650;
+}
+/* o editor e sempre escuro, como um terminal */
+.pg-editor {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  height: calc(var(--lh) * 16 + 22px);
+  overflow: hidden;
+  border: 1px solid #1f2a36;
+  border-radius: 14px;
+  background: #070a0e;
+  font-family: var(--mono);
+  font-size: 12.5px;
+}
+.pg-gutter {
+  display: grid;
+  align-content: start;
+  min-width: 3.4ch;
+  padding: 10px 8px 10px 10px;
+  overflow: hidden;
+  border-right: 1px solid #1b2430;
+  color: #4e5f71;
+  text-align: right;
+  user-select: none;
+}
+.pg-gutter span {
+  height: var(--lh);
+  line-height: var(--lh);
+}
+.pg-gutter span.on {
+  color: #84ff30;
+  font-weight: 700;
+}
+.pg-area {
+  position: relative;
+  min-width: 0;
+}
+.pg-area textarea {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  padding: 10px 12px;
+  border: 0;
+  outline: none;
+  resize: none;
+  background: transparent;
+  color: #d6e2ec;
+  font: inherit;
+  line-height: var(--lh);
+  white-space: pre;
+  tab-size: 4;
+}
+.pg-area textarea:focus-visible {
+  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--focus) 70%, transparent);
+}
+.pg-hl {
+  position: absolute;
+  right: 0;
+  left: 0;
+  height: var(--lh);
+  border-left: 2px solid #84ff30;
+  background: rgba(132, 255, 48, 0.12);
+  pointer-events: none;
+}
+.pg-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+}
+.pg-tip {
+  padding: 10px 12px;
+  border: 1px dashed var(--border-strong);
+  border-radius: 10px;
+  color: var(--text-2);
+  font-size: 13.5px;
+}
+.pg-out {
+  align-content: start;
+  min-height: 100%;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+.pg-empty {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  padding: 36px 12px;
+  color: var(--text-2);
+  text-align: center;
+}
+.pg-empty svg {
+  color: var(--muted);
+}
+.pg-res {
+  display: grid;
+  gap: 12px;
+}
+.pg-verdict {
+  display: grid;
+  gap: 4px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--muted);
+  border-radius: 12px;
+  background: var(--surface-2);
+}
+.pg-verdict.v-incidente_confirmado {
+  border-left-color: var(--crit);
+}
+.pg-verdict.v-atividade_suspeita {
+  border-left-color: var(--high);
+}
+.pg-verdict.v-tentativa_sem_sucesso {
+  border-left-color: var(--med);
+}
+.pg-verdict.v-sem_sinal {
+  border-left-color: var(--ok);
+}
+.pg-verdict-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.pg-verdict b {
+  font-size: 1.25rem;
+}
+.pg-verdict p {
+  color: var(--text-2);
+  font-size: 14px;
+}
+.pg-meta {
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 12px;
+}
+.pg-stale {
+  color: var(--high);
+  font-size: 12.5px;
+}
+.pg-case {
+  display: grid;
+  gap: 6px;
+}
+.pg-stages {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.pg-alerts {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.pg-alerts li {
+  display: grid;
+  grid-template-columns: 10px minmax(0, 1fr);
+  gap: 10px;
+}
+.pg-dot {
+  width: 9px;
+  height: 9px;
+  margin-top: 6px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+.pg-alerts li.sev-critica .pg-dot {
+  background: var(--crit);
+}
+.pg-alerts li.sev-alta .pg-dot {
+  background: var(--high);
+}
+.pg-alerts li.sev-media .pg-dot {
+  background: var(--med);
+}
+.pg-alerts b {
+  font-size: 14px;
+}
+.pg-alerts p {
+  color: var(--text-2);
+  font-size: 13.5px;
+  overflow-wrap: anywhere;
+}
+.pg-cites {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.pg-cites .ev.on {
+  background: var(--brand);
+  color: var(--brand-ink);
+}
+.pg-actors {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--text-2);
+  font-size: 13.5px;
+}
+.pg-raw {
+  display: grid;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 1px solid #1b2430;
+  border-radius: 10px;
+  background: #070a0e;
+  font-family: var(--mono);
+  font-size: 12px;
+}
+.pg-raw span {
+  color: #84ff30;
+  font-size: 11.5px;
+}
+.pg-raw code {
+  color: #d6e2ec;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+.pg-next {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding-top: 4px;
+}
+
+/* ─────────────────────────────── 04 por dentro ─────────────────────────────── */
+.ld-pipe {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 10px;
+  margin: 34px 0 8px;
+  padding: 0;
+  list-style: none;
+  counter-reset: none;
+}
+.ld-pipe li {
+  position: relative;
+  display: grid;
+  align-content: start;
+  gap: 4px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+}
+.ld-pipe li:not(:last-child)::after {
+  content: '→';
+  position: absolute;
+  top: 14px;
+  right: -9px;
+  z-index: 1;
+  color: var(--link);
+  font-size: 14px;
+}
+.ld-pipe-n {
+  color: var(--link);
+  font-family: var(--mono);
+  font-size: 12px;
+}
+.ld-pipe b {
+  font-size: 15px;
+}
+.ld-pipe li > span:last-child {
+  color: var(--text-2);
+  font-size: 13px;
+}
+
 /* ─────────────────────────────── 01 o barulho ─────────────────────────────── */
 .ld-funnel {
   position: relative;
-  height: 340vh;
+  height: 240vh;
 }
 .ld-funnel.still {
   height: auto;
@@ -748,99 +1069,6 @@
   max-width: 52ch;
   margin-top: 4px;
   color: var(--text-2);
-}
-
-/* ─────────────────────────────── 02 a prova ─────────────────────────────── */
-.ld-report {
-  padding: 22px;
-  border: 1px solid var(--border);
-  border-radius: 18px;
-  background: var(--surface);
-  box-shadow: var(--shadow-pop);
-}
-.ld-report-head {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  align-items: center;
-  gap: 10px;
-  margin-bottom: 14px;
-  color: var(--muted);
-  font-family: var(--mono);
-  font-size: 12px;
-}
-.ld-report-text {
-  font-size: 1.07rem;
-  line-height: 1.8;
-}
-.ld-cite {
-  padding: 1px 7px;
-  border: 1px solid color-mix(in srgb, var(--brand) 45%, var(--border));
-  border-radius: 6px;
-  background: var(--brand-soft);
-  color: var(--link);
-  font-family: var(--mono);
-  font-size: 0.76em;
-  vertical-align: 0.08em;
-  cursor: pointer;
-  transition:
-    background 0.2s,
-    color 0.2s,
-    box-shadow 0.2s;
-}
-.ld-cite:hover,
-.ld-cite.on {
-  background: var(--brand);
-  color: var(--brand-ink);
-  box-shadow: 0 0 0 3px var(--brand-soft);
-}
-.ld-raw {
-  display: grid;
-  gap: 6px;
-  max-height: 0;
-  margin-top: 16px;
-  padding: 0 14px;
-  overflow: hidden;
-  border: 1px solid transparent;
-  border-radius: 10px;
-  background: #070a0e;
-  color: #d6e2ec;
-  font-family: var(--mono);
-  font-size: 12.5px;
-  transition:
-    max-height 0.6s var(--ease),
-    padding 0.6s var(--ease);
-}
-.ld-raw.open {
-  max-height: 180px;
-  padding: 12px 14px;
-  border-color: #1b2430;
-}
-.ld-raw-ref {
-  color: #84ff30;
-  font-size: 11.5px;
-}
-.ld-raw code {
-  white-space: pre-wrap;
-  word-break: break-all;
-  animation: ld-type 0.9s steps(48) both;
-}
-@keyframes ld-type {
-  from {
-    clip-path: inset(0 100% 0 0);
-  }
-  to {
-    clip-path: inset(0 0 0 0);
-  }
-}
-.ld-audit {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-top: 14px;
-  color: var(--ok);
-  font-family: var(--mono);
-  font-size: 13px;
 }
 
 /* ─────────────────────────────── 03 ao vivo ─────────────────────────────── */
@@ -1169,84 +1397,6 @@
   color: var(--text);
 }
 
-/* ─────────────────────────────── 07 de onde veio ─────────────────────────────── */
-.ld-origin {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  align-items: center;
-  gap: clamp(28px, 6vw, 84px);
-}
-.ld-medal {
-  position: relative;
-  display: grid;
-  place-items: center;
-  width: clamp(150px, 19vw, 220px);
-  aspect-ratio: 1;
-}
-.ld-medal svg {
-  position: absolute;
-  inset: 0;
-  transform: rotate(-90deg);
-}
-.ld-medal .track {
-  fill: none;
-  stroke: var(--border);
-  stroke-width: 2.5;
-}
-.ld-medal .arc {
-  fill: none;
-  stroke: var(--brand);
-  stroke-width: 2.5;
-  stroke-linecap: round;
-  stroke-dasharray: 1;
-  stroke-dashoffset: 1;
-  transition: stroke-dashoffset 1.8s var(--ease) 0.2s;
-}
-.ld-origin.in .ld-medal .arc {
-  stroke-dashoffset: 0;
-}
-.ld-medal > span {
-  font-size: clamp(4rem, 8.5vw, 6.2rem);
-  font-weight: 800;
-  line-height: 1;
-  letter-spacing: -0.05em;
-}
-.ld-medal sup {
-  position: relative;
-  top: 0.22em;
-  margin-left: 2px;
-  color: var(--brand);
-  font-size: 0.42em;
-  vertical-align: top;
-}
-.ld-reply {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 14px;
-  margin-top: 26px;
-  padding-top: 16px;
-  border-top: 1px dashed var(--border-strong);
-}
-.ld-reply-label {
-  grid-column: 1 / -1;
-  color: var(--muted);
-  font-family: var(--mono);
-  font-size: 12px;
-}
-.ld-reply div {
-  display: grid;
-  gap: 2px;
-}
-.ld-reply b {
-  font-family: var(--mono);
-  font-size: clamp(1.3rem, 2.3vw, 1.75rem);
-  letter-spacing: -0.02em;
-}
-.ld-reply div span {
-  color: var(--text-2);
-  font-size: 13px;
-}
-
 /* ─────────────────────────────── 08 perguntas ─────────────────────────────── */
 .ld-faq-wrap {
   display: grid;
@@ -1392,17 +1542,16 @@
 @media (max-width: 960px) {
   .ld-two,
   .ld-funnel-grid,
-  .ld-origin,
   .ld-faq-wrap,
-  .ld-row {
+  .ld-row,
+  .pg {
     grid-template-columns: minmax(0, 1fr);
   }
   .ld-two-rev > .ld-copy {
     order: 0;
   }
   .ld-live-grid,
-  .ld-facts,
-  .ld-reply {
+  .ld-facts {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .ld-checks {
@@ -1411,8 +1560,8 @@
   .ld-faq-wrap > div:first-child {
     position: static;
   }
-  .ld-medal {
-    width: 140px;
+  .ld-pipe {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 @media (max-width: 760px) {
@@ -1428,7 +1577,7 @@
       linear-gradient(to bottom, color-mix(in srgb, var(--bg) 92%, transparent) 0%, transparent 14%, transparent 78%, var(--bg) 100%);
   }
   .ld-funnel {
-    height: 300vh;
+    height: 220vh;
   }
   .ld-funnel-sticky {
     padding-block: 14px;
@@ -1481,7 +1630,6 @@
   .ld-live-grid {
     grid-template-columns: minmax(0, 1fr);
   }
-  .ld-reply,
   .ld-facts {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   }

@@ -185,7 +185,7 @@ export default function App() {
   const toHome = () => go({ view: 'inicio' });
 
   let page;
-  if (landing) page = <Landing onLive={toLab} onTool={toTool} notify={notify} />;
+  if (landing) page = <Landing onLive={toLab} onTool={toTool} onOpen={(id) => go({ view: 'analise', id })} notify={notify} />;
   else if (tool) page = <Home config={config} onOpen={(id) => go({ view: 'analise', id })} onLive={toLab} notify={notify} />;
   else if (route.view === 'lab') page = <LabView onOpen={(id) => go({ view: 'analise', id })} notify={notify} />;
   else if (route.view === 'resultado') page = <SharedResult token={route.token} onLive={toLab} onHome={toHome} />;

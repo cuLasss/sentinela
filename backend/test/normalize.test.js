@@ -186,3 +186,23 @@ test('revisao: a conta alvo sai do comando certo e o grupo "adm" nao e admin', a
   assert.equal(wheel.event_type, 'privesc.sudo_group');
   assert.equal(wheel.target_user, 'backup');
 });
+
+test('syslog antigo (Red Hat): "sshd(pam_unix)" e a senha errada — o unico registro dela', async () => {
+  const [fail, unknown, host, opened] = await parse([
+    'Jun 14 15:16:01 combo sshd(pam_unix)[19939]: authentication failure; logname= uid=0 euid=0 tty=NODEVssh ruser= rhost=198.51.100.7  user=root',
+    'Jun 14 15:16:02 combo sshd(pam_unix)[19937]: check pass; user unknown',
+    'Jun 14 15:16:02 combo sshd(pam_unix)[19937]: authentication failure; logname= uid=0 euid=0 tty=NODEVssh ruser= rhost=host.example.net',
+    'Jun 15 04:06:18 combo sshd(pam_unix)[21416]: session opened for user deploy by (uid=0)',
+  ]);
+  assert.equal(fail.event_type, 'auth.ssh.failed');
+  assert.equal(fail.src_ip, '198.51.100.7');
+  assert.equal(fail.user, 'root');
+  assert.equal(fail.program, 'sshd');
+  assert.equal(unknown.event_type, null, 'sem IP: a linha seguinte traz a falha');
+  assert.equal(host.event_type, 'auth.ssh.failed');
+  assert.equal(host.src_ip, null, 'rhost com nome, nao IP: a falha conta, o IP nao e inventado');
+  assert.equal(opened.event_type, 'auth.session.opened');
+  // o "su(pam_unix)" do mesmo log nao vira SSH
+  const [su] = await parse(['Jun 15 04:06:18 combo su(pam_unix)[21416]: session opened for user cyrus by (uid=0)']);
+  assert.notEqual(su.event_type, 'auth.session.opened');
+});

@@ -116,3 +116,24 @@ export function auditReport(markdown, context = {}) {
     warnings,
   };
 }
+
+/**
+ * Prova da auditoria: troca UMA citacao do relatorio por uma linha que nao existe
+ * neste log (o que uma IA faria ao inventar evidencia) e roda a MESMA auditoria.
+ * O relatorio de verdade nao muda; isto so mostra a reprovacao acontecendo.
+ */
+export function tamperForAudit(markdown, context = {}) {
+  const text = String(markdown ?? '');
+  const m = /\bev_(\d{5,})\b/.exec(text);
+  if (!m) return null;
+  const known = new Set(Object.keys(context.evidence ?? {}));
+  let n = Number(m[1]) + 90_000;
+  let fake = `ev_${String(n).padStart(5, '0')}`;
+  while (known.has(fake)) fake = `ev_${String(++n).padStart(5, '0')}`;
+  const tampered = text.slice(0, m.index) + fake + text.slice(m.index + m[0].length);
+  // a linha do relatorio onde a citacao falsa entrou, para a tela mostrar
+  const start = tampered.lastIndexOf('\n', m.index) + 1;
+  const end = tampered.indexOf('\n', m.index);
+  const trecho = tampered.slice(start, end === -1 ? undefined : end).trim().slice(0, 400);
+  return { original: m[0], inventada: fake, trecho, quality: auditReport(tampered, context) };
+}

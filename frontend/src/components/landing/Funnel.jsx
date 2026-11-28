@@ -56,10 +56,10 @@ export default function Funnel() {
         <div className="container ld-funnel-grid">
           <div className="ld-funnel-left">
             <p className="ld-kicker">
-              <span>01</span> o barulho
+              <span>02</span> em escala
             </p>
             <h2 id="barulho-t" className="ld-h2">
-              Seu servidor fala o tempo todo. Quase ninguém escuta.
+              Um milhão de linhas viram um caso.
             </h2>
             <div className="ld-count" aria-live="off">
               <b className="num">{nf.format(value)}</b>

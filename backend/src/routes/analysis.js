@@ -13,7 +13,7 @@ import { generateAuditedReport, drainReportStage } from '../ai/report-engine.js'
 import { listScenarios, scenarioPaths } from '../demo/scenarios.js';
 import { VERDICT_LABEL } from '../pipeline/context.js';
 import { buildRuleReport } from '../report/deterministic.js';
-import { auditReport } from '../ai/report-quality.js';
+import { auditReport, tamperForAudit } from '../ai/report-quality.js';
 import { openSse } from './sse.js';
 
 const ok = (res, data) => res.json({ ok: true, ...data });
@@ -417,6 +417,14 @@ export function mountAnalysisRoutes(app) {
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
     res.setHeader('Content-Disposition', `attachment; filename="sentinela-${a.id}.docx"`);
     res.send(buf);
+  }));
+
+  /** "Testar a auditoria": a mesma auditoria contra uma copia com UMA citacao inventada. */
+  app.post('/api/analysis/:id/report/teste-auditoria', withAnalysis((a, _req, res) => {
+    if (!a.report?.final) throw new Error('Gere o relatório antes de testar a auditoria.');
+    const teste = tamperForAudit(a.report.final, a.context);
+    if (!teste) throw new Error('Este relatório não cita nenhuma linha para trocar.');
+    ok(res, { teste: { ...teste, original_grade: a.report.quality?.grade ?? null } });
   }));
 
   app.get('/api/analysis/:id/report.print', withAnalysis((a, _req, res) => {

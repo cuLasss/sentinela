@@ -49,6 +49,69 @@ function Audit({ quality }) {
   );
 }
 
+/**
+ * Testar a auditoria: o botao troca UMA citacao do relatorio por uma linha que nao
+ * existe (o que uma IA faria inventando prova) e roda a MESMA auditoria. Quem
+ * avalia ve a reprovacao acontecer, sem precisar de chave de IA.
+ */
+function AuditTest({ id }) {
+  const [t, setT] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState(null);
+  const run = async () => {
+    setBusy(true);
+    setErr(null);
+    try {
+      setT(await api.auditTest(id));
+    } catch (e) {
+      setErr(e.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const parts = t ? t.trecho.split(t.inventada) : [];
+  return (
+    <div className="audit-test">
+      {!t ? (
+        <div className="row">
+          <button type="button" className="btn btn-sm" onClick={run} disabled={busy}>
+            {busy ? <Spinner label="Testando" /> : <Icon name="alert" />} Testar a auditoria
+          </button>
+          <span className="small muted">troca uma citação por uma linha que não existe, como faria uma IA inventando prova, e roda a mesma auditoria</span>
+        </div>
+      ) : (
+        <div className="audit-test-res" role="status">
+          <strong>
+            {GRADE[t.quality.grade]?.label ?? t.quality.grade}: a versão com a citação inventada não passa.
+          </strong>
+          <p className="small">
+            A citação <code>{t.original}</code> virou <code className="fake">{t.inventada}</code>, uma linha que não existe neste log. Motivo: {t.quality.errors.join(' · ')}.
+          </p>
+          <blockquote className="small">
+            {parts.map((p, i) => (
+              <span key={i}>
+                {p}
+                {i < parts.length - 1 && <mark>{t.inventada}</mark>}
+              </span>
+            ))}
+          </blockquote>
+          <p className="small muted">O relatório de verdade continua como está, aprovado. Com IA conectada, é esta auditoria que barra um relatório com prova inventada e mostra o das regras no lugar.</p>
+          <div>
+            <button type="button" className="btn btn-sm btn-ghost" onClick={() => setT(null)}>
+              Fechar o teste
+            </button>
+          </div>
+        </div>
+      )}
+      {err && (
+        <p className="small" style={{ color: 'var(--crit)' }}>
+          {err}
+        </p>
+      )}
+    </div>
+  );
+}
+
 function PromptPeek({ id }) {
   const [open, setOpen] = useState(false);
   const [prompt, setPrompt] = useState(null);
@@ -200,6 +263,7 @@ export default function ReportView({ id, hasKey, provider, state, setState, auto
           </div>
         )}
         {state.status === 'done' && <Audit quality={state.quality} />}
+        {state.status === 'done' && <AuditTest id={id} />}
         {state.status === 'done' && (
           <div className="row">
             <a className="btn btn-sm" href={api.reportUrl(id, 'md')} download>

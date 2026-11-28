@@ -104,6 +104,7 @@ app.post('/api/analysis', limitAnalise);
 app.post('/api/analysis/demo', limitAnalise);
 app.post('/api/analysis/:id/report', limit('relatorio', 30, 600_000));
 app.post('/api/analysis/:id/chat', limit('chat', 60, 600_000));
+app.post('/api/analysis/:id/report/teste-auditoria', limit('auditoria', 60, 600_000));
 // laboratorio ao vivo: cada um ocupa a maquina por um minuto; controles sao leves
 app.post('/api/lab', limit('laboratorio', 12, 600_000));
 app.post('/api/lab/:id/controle', limit('controle', 300, 600_000));

@@ -3,12 +3,12 @@ import { Icon } from '../ui.jsx';
 import LogRain from './LogRain.jsx';
 import Funnel from './Funnel.jsx';
 import LiveStats from './LiveStats.jsx';
-import { useCountUp, useInView, useReducedMotion, scrollToId } from './hooks.js';
+import Playground from './Playground.jsx';
+import { useInView, useReducedMotion, scrollToId } from './hooks.js';
 import '../../landing.css';
 
 const REPO = 'https://github.com/cuLasss/sentinela';
 const INSTALL = `git clone ${REPO} && sudo bash sentinela/deploy/instalar.sh --vigia`;
-const nf = new Intl.NumberFormat('pt-BR');
 
 /* ─────────────────────────────── topo ─────────────────────────────── */
 
@@ -31,7 +31,10 @@ function Scramble({ text }) {
   const reduce = useReducedMotion();
   const [out, setOut] = useState(text);
   useEffect(() => {
-    if (reduce) return setOut(text);
+    if (reduce) {
+      setOut(text);
+      return undefined;
+    }
     const glyphs = '01#$%&/\\<>[]{}=+*:;ABCDEFabcdef';
     const total = 30;
     let frame = 0;
@@ -51,7 +54,7 @@ function Scramble({ text }) {
   return <span className="ld-word">{out}</span>;
 }
 
-/** Pedacos de evidencia flutuando ao redor (so em tela larga; acompanham o mouse de leve). */
+/** Pedacos de evidencia de verdade (do cenario de demonstracao), flutuando em tela larga. */
 const FLOATERS = [
   { cls: 'f1', tone: 'bad', k: 'auth.log:53958', v: 'Accepted password for deploy' },
   { cls: 'f2', tone: '', k: 'T1110', v: '27 senhas erradas, depois o acerto' },
@@ -74,7 +77,7 @@ function Floaters() {
   );
 }
 
-function Hero({ onLive, onTool }) {
+function Hero({ onLive }) {
   const reduce = useReducedMotion();
   const ref = useRef(null);
   // fora da tela, as animacoes de CSS do topo param (a chuva ja para sozinha)
@@ -128,13 +131,13 @@ function Hero({ onLive, onTool }) {
         <h1 id="ld-title" className="ld-h1">
           <span className="sr-only">Sentinela: </span>O analista de segurança de quem não tem equipe de segurança.
         </h1>
-        <p className="ld-sub">Lê os logs do seu servidor enquanto eles são escritos, avisa no celular quando alguém entra e prova cada afirmação com a linha original. Com ou sem IA.</p>
+        <p className="ld-sub">Lê os logs do servidor enquanto eles são escritos, avisa no celular quando alguém entra e prova cada conclusão com a linha original. Com ou sem IA.</p>
         <div className="ld-cta">
-          <button type="button" className="btn btn-primary btn-lg" onClick={onLive}>
-            <span className="live-dot" aria-hidden="true" /> Ver um ataque ao vivo
+          <button type="button" className="btn btn-primary btn-lg" onClick={() => scrollToId('testar')}>
+            <Icon name="play" /> Testar agora, aqui
           </button>
-          <button type="button" className="btn btn-lg ld-btn-glass" onClick={onTool}>
-            <Icon name="upload" /> Analisar meus logs
+          <button type="button" className="btn btn-lg ld-btn-glass" onClick={onLive}>
+            <span className="live-dot" aria-hidden="true" /> Ver um ataque ao vivo
           </button>
         </div>
         <p className="ld-meta">
@@ -143,85 +146,39 @@ function Hero({ onLive, onTool }) {
           </button>
           <span aria-hidden="true">·</span>
           <a href={REPO} target="_blank" rel="noopener noreferrer">
-            código aberto
+            código aberto (MIT)
           </a>
           <span aria-hidden="true">·</span>
-          <button type="button" className="link-btn" onClick={() => scrollToId('origem')}>
-            2º lugar no Hackathon Reply 2026
-          </button>
+          <span>66 testes automatizados</span>
         </p>
       </div>
-      <button type="button" className="ld-down" onClick={() => scrollToId('barulho')} aria-label="Ir para a próxima seção: o barulho">
+      <button type="button" className="ld-down" onClick={() => scrollToId('testar')} aria-label="Ir para o teste">
         <span aria-hidden="true" />
       </button>
     </section>
   );
 }
 
-/* ─────────────────────────────── a prova ─────────────────────────────── */
+/* ─────────────────────────────── 01 teste aqui ─────────────────────────────── */
 
-const CITES = [
-  // as linhas como estao no arquivo do cenario, byte a byte
-  { ref: 'auth.log:53958', raw: '2026-11-27T01:47:58.431888-03:00 web-01 sshd[147491]: Accepted password for deploy from 203.0.113.47 port 54604 ssh2' },
-  { ref: 'auth.log:54003', raw: '2026-11-27T01:48:41.331468-03:00 web-01 sudo[147510]:   deploy : TTY=pts/1 ; PWD=/home/deploy ; USER=root ; COMMAND=/usr/sbin/useradd -o -u 0 -g 0 -M sysupd' },
-  { ref: 'auth.log:54019', raw: '2026-11-27T01:48:49.831094-03:00 web-01 sudo[147512]:   deploy : TTY=pts/1 ; PWD=/home/deploy ; USER=root ; COMMAND=/bin/sed -i /203.0.113.47/d /var/log/auth.log' },
-];
-
-function Proof() {
-  const [ref, inView] = useInView({ threshold: 0.45 });
-  const [open, setOpen] = useState(null);
-  // ao entrar na tela, a primeira citacao se abre sozinha (o "clique" que ninguem precisou dar)
-  useEffect(() => {
-    if (!inView) return undefined;
-    const t = setTimeout(() => setOpen((cur) => cur ?? 0), 700);
-    return () => clearTimeout(t);
-  }, [inView]);
-  const cite = (i) => (
-    <button type="button" className={`ld-cite${open === i ? ' on' : ''}`} aria-expanded={open === i} aria-controls="ld-raw" onClick={() => setOpen(open === i ? null : i)}>
-      {CITES[i].ref}
-    </button>
-  );
+function TryIt({ onOpen, notify }) {
   return (
-    <section id="prova" className="ld-sec" aria-labelledby="prova-t">
-      <div className="container ld-two">
-        <div className="ld-copy" data-reveal>
-          <p className="ld-kicker">
-            <span>02</span> a prova
-          </p>
-          <h2 id="prova-t" className="ld-h2">
-            Nada de “confia em mim”. Cada frase aponta a linha.
-          </h2>
-          <p className="ld-p">O relatório do Sentinela cita a linha original de cada fato: arquivo e número da linha. Clique e ela aparece. Antes de você ler, uma auditoria automática confere todas as citações e reprova o relatório se alguma não existir no log.</p>
-          <p className="ld-p muted">Com IA, um segundo agente revisa o primeiro e corta o que não tem prova. Sem IA, o relatório sai das regras, com as mesmas citações.</p>
-        </div>
-        <div className={`ld-report${inView ? ' in' : ''}`} ref={ref}>
-          <div className="ld-report-head">
-            <span>exemplo do relatório · cenário de 1 milhão de linhas</span>
-            <span className="chip sev-critica">
-              <span className="dot" /> incidente confirmado
-            </span>
-          </div>
-          <p className="ld-report-text">
-            Às 04:47 UTC de 27/11, o invasor <b>entrou como deploy</b> depois de 27 senhas erradas vindas de 203.0.113.47 {cite(0)}. Quarenta segundos depois criou a conta <b>sysupd com UID 0</b>, um root com outro nome {cite(1)}, e <b>tentou apagar o próprio IP</b> do auth.log {cite(2)}.
-          </p>
-          <div id="ld-raw" className={`ld-raw${open !== null ? ' open' : ''}`} role="region" aria-live="polite" aria-label="Linha original do log">
-            {open !== null && (
-              <>
-                <span className="ld-raw-ref">{CITES[open].ref}</span>
-                <code key={open}>{CITES[open].raw}</code>
-              </>
-            )}
-          </div>
-          <p className="ld-audit">
-            <Icon name="check" size={16} /> no produto, a auditoria confere cada citação contra o log antes de você ler
-          </p>
-        </div>
+    <section id="testar" className="ld-sec ld-try" aria-labelledby="testar-t">
+      <div className="container">
+        <p className="ld-kicker">
+          <span>01</span> teste aqui
+        </p>
+        <h2 id="testar-t" className="ld-h2 ld-h2-wide">
+          Cole um log e veja o Sentinela trabalhar.
+        </h2>
+        <p className="ld-p">Sem cadastro e sem instalar. As linhas vão para o motor de verdade, o mesmo da instalação e do laboratório, e voltam com o veredito e a linha que prova cada conclusão. Edite os exemplos ou cole o seu.</p>
+        <Playground onOpen={onOpen} notify={notify} />
       </div>
     </section>
   );
 }
 
-/* ─────────────────────────────── ao vivo ─────────────────────────────── */
+/* ─────────────────────────────── 03 ao vivo ─────────────────────────────── */
 
 const PHONE = [
   {
@@ -257,7 +214,7 @@ function LiveSection({ onLive }) {
             <span>03</span> ao vivo
           </p>
           <h2 id="aovivo-t" className="ld-h2">
-            Instalado, ele vigia. Quando a história muda, seu celular toca.
+            Instalado, ele vigia e avisa no celular.
           </h2>
           <p className="ld-p">Um comando instala o Sentinela no seu Ubuntu. Ele segue o auth.log, o journald e o access.log do nginx ou do Apache em tempo real, sem abrir porta nenhuma, e manda o aviso pelo Telegram, ntfy, Discord ou Slack.</p>
           <ul className="ld-ticks">
@@ -268,11 +225,11 @@ function LiveSection({ onLive }) {
               <b>Cada aviso traz o que fazer e a prova.</b> O arquivo e a linha, para conferir no servidor sem abrir painel nenhum.
             </li>
             <li>
-              <b>Toda segunda às 9h, o resumo da semana.</b> Quanto barulho foi filtrado, de quantos IPs, e quanto o Sentinela gastou da máquina. Semana em silêncio também é notícia.
+              <b>Toda segunda às 9h, o resumo da semana:</b> o ruído filtrado, de quantos IPs, e quanto o Sentinela gastou da máquina.
             </li>
           </ul>
           <button type="button" className="btn" onClick={onLive}>
-            <span className="live-dot" aria-hidden="true" /> Receber os avisos da simulação no meu celular
+            <span className="live-dot" aria-hidden="true" /> Abrir o laboratório ao vivo
           </button>
         </div>
         <div className={`ld-phone${inView ? ' in' : ''}`} ref={ref} aria-label="Avisos reais do cenário do laboratório" role="img">
@@ -299,23 +256,40 @@ function LiveSection({ onLive }) {
   );
 }
 
-/* ─────────────────────────────── por que confiar ─────────────────────────────── */
+/* ─────────────────────────────── 04 por dentro ─────────────────────────────── */
 
-function Trust() {
+const PIPE = [
+  ['Leitura', 'em streaming, linha a linha: syslog, journald, nginx, Apache, .csv e .zip'],
+  ['Normalização', 'cada linha vira um evento: quem, de onde, o quê (SSH, sudo, cron, web)'],
+  ['Guarda', '24 regras abertas em YAML, com correlação no tempo e prova de acesso'],
+  ['Casos', 'alertas que dividem IP, conta ou arquivo viram uma história só, com as fases do ataque'],
+  ['Relatório', 'três hipóteses e cada fato com a linha citada; a auditoria reprova citação inventada'],
+];
+
+function Inside() {
   return (
-    <section id="confianca" className="ld-sec" aria-labelledby="confianca-t">
+    <section id="por-dentro" className="ld-sec" aria-labelledby="dentro-t">
       <div className="container">
         <p className="ld-kicker">
-          <span>04</span> por que confiar
+          <span>04</span> por dentro
         </p>
-        <h2 id="confianca-t" className="ld-h2 ld-h2-wide">
-          Feito para quem vai depender dele às três da manhã.
+        <h2 id="dentro-t" className="ld-h2 ld-h2-wide">
+          Como ele chega na conclusão.
         </h2>
+        <ol className="ld-pipe" data-reveal>
+          {PIPE.map(([k, v], i) => (
+            <li key={k}>
+              <span className="ld-pipe-n">{i + 1}</span>
+              <b>{k}</b>
+              <span>{v}</span>
+            </li>
+          ))}
+        </ol>
         <div className="ld-rows">
           <article className="ld-row" data-reveal>
             <div className="ld-row-copy">
               <h3>Log não dá ordem.</h3>
-              <p>Parte do log é escrita pelo atacante: o User-Agent, o usuário que ele tentou. No cenário de demonstração, um robô escreve um recado para a IA no User-Agent. O Sentinela trata log como dado não confiável e transforma o recado em achado de segurança.</p>
+              <p>Parte do log é escrita pelo atacante: o User-Agent, o usuário que ele tentou. O Sentinela trata log como dado não confiável: texto que tenta dar ordens à IA vira achado de segurança, nunca instrução. Está nos exemplos do teste acima.</p>
             </div>
             <div className="ld-row-demo">
               <code className="ld-ua">
@@ -329,7 +303,7 @@ function Trust() {
           <article className="ld-row" data-reveal>
             <div className="ld-row-copy">
               <h3>Funciona sem IA.</h3>
-              <p>Sem chave nenhuma, as regras da Guarda detectam, correlacionam e escrevem o relatório com as citações. São 24 regras em YAML aberto, que você lê, entende e edita.</p>
+              <p>Sem chave nenhuma, a Guarda detecta, correlaciona e escreve o relatório com as citações. As regras são YAML aberto: você lê, entende e edita. Com IA (sua chave: Claude, Gemini, Groq ou OpenRouter), o relatório ganha um analista e um revisor que corta o que não tem prova.</p>
             </div>
             <div className="ld-row-demo">
               <pre className="ld-yaml">
@@ -353,20 +327,6 @@ function Trust() {
           </article>
           <article className="ld-row" data-reveal>
             <div className="ld-row-copy">
-              <h3>A chave é sua.</h3>
-              <p>Com IA, você escolhe o provedor e usa a sua chave. Ela fica só na memória da análise, vai direto para o provedor e some com a análise. Quer tudo dentro de casa? Ollama, modelo local.</p>
-            </div>
-            <div className="ld-row-demo ld-providers">
-              {['Claude', 'Gemini', 'Groq', 'OpenRouter', 'Ollama (local)'].map((p) => (
-                <span key={p} className="tag">
-                  {p}
-                </span>
-              ))}
-              <span className="ld-note">Gemini e Groq têm camada gratuita.</span>
-            </div>
-          </article>
-          <article className="ld-row" data-reveal>
-            <div className="ld-row-copy">
               <h3>Só lê.</h3>
               <p>O Sentinela não executa nada no seu servidor. Quando abre um caso, entrega os comandos de contenção prontos, para você revisar e rodar. Ferramenta de segurança que age sozinha vira alvo.</p>
             </div>
@@ -386,19 +346,36 @@ function Trust() {
   );
 }
 
-/* ─────────────────────────────── transparencia ─────────────────────────────── */
+/* ─────────────────────────────── 05 transparencia ─────────────────────────────── */
+
+const DATA = [
+  ['Teste e laboratório', 'o texto colado e os cenários vão para a pasta temporária privada do serviço e saem com a análise; os cenários são 100% sintéticos.'],
+  ['Envio de logs', 'apagado junto com a análise, em até 30 minutos sem uso.'],
+  ['Sem conta', 'sem cadastro, sem cookie, sem analytics, sem script de terceiros na página.'],
+  ['Chave de IA', 'só na memória da análise. Nunca em disco, nunca em log.'],
+  ['Link de resultado', 'o resultado vai dentro do link, assinado. O servidor não guarda nada.'],
+  ['Seu IP', 'só na memória, para os limites de uso, e é esquecido em cerca de uma hora.'],
+];
+const SHIELD = [
+  ['Nenhuma porta aberta', 'o app escuta só dentro da máquina; a internet chega por um túnel de saída da Cloudflare.'],
+  ['Processo sem poder', 'usuário sem shell e sem sudo; o disco, inclusive o próprio código, é somente leitura para ele.'],
+  ['Tetos', 'memória e CPU limitadas pelo systemd; limites por visitante em análise, laboratório e IA.'],
+  ['Modo demonstração', 'coleta via SSH e leitura de pastas do servidor ficam desligadas aqui.'],
+  ['Navegador', 'CSP só com a própria origem, HSTS, sem iframe, sem referrer.'],
+  ['Achou uma falha?', 'reporte em particular pelo GitHub (security.txt e SECURITY.md).'],
+];
 
 function Transparency() {
   return (
     <section id="transparencia" className="ld-sec ld-sec-alt" aria-labelledby="transp-t">
       <div className="container">
         <p className="ld-kicker">
-          <span>05</span> quanto pesa
+          <span>05</span> transparência
         </p>
         <h2 id="transp-t" className="ld-h2 ld-h2-wide">
-          Leve de verdade. E você não precisa acreditar: está medido aqui.
+          Quanto ele gasta da máquina e o que acontece com os seus dados.
         </h2>
-        <p className="ld-p ld-lede">Ferramenta de segurança que derruba o servidor que devia proteger não serve. Estes números são deste servidor, agora, contando cada visitante da demonstração.</p>
+        <p className="ld-p ld-lede">Números deste servidor, agora, contando todo mundo que está usando a demonstração.</p>
         <LiveStats />
         <div className="ld-facts" data-reveal>
           <div>
@@ -414,40 +391,6 @@ function Transparency() {
             <span>teto de memória do serviço nesta demonstração, garantido pelo systemd</span>
           </div>
         </div>
-      </div>
-    </section>
-  );
-}
-
-/* ─────────────────────────────── seguranca ─────────────────────────────── */
-
-const DATA = [
-  ['Laboratório', 'logs 100% sintéticos, gerados por nós. Nada seu entra.'],
-  ['Envio de logs', 'vai para uma pasta temporária privada do serviço e é apagado junto com a análise, em até 30 minutos sem uso.'],
-  ['Sem conta', 'sem cadastro, sem cookie, sem analytics, sem script de terceiros na página.'],
-  ['Chave de IA', 'só na memória da análise. Nunca em disco, nunca em log.'],
-  ['Link de resultado', 'o resultado vai dentro do link, assinado. O servidor não guarda nada.'],
-  ['Seu IP', 'só na memória, para os limites de uso, e é esquecido em cerca de uma hora. O registro do servidor tem só o método e a rota.'],
-];
-const SHIELD = [
-  ['Nenhuma porta aberta', 'o app escuta só dentro da máquina; a internet chega por um túnel de saída da Cloudflare.'],
-  ['Processo sem poder', 'usuário sem shell e sem sudo; o disco, inclusive o próprio código, é somente leitura para ele.'],
-  ['Tetos', 'memória e CPU limitadas pelo systemd; limites por visitante em análise, laboratório e IA.'],
-  ['Modo demonstração', 'coleta via SSH e leitura de pastas do servidor ficam desligadas aqui.'],
-  ['Navegador', 'CSP só com a própria origem, HSTS, sem iframe, sem referrer.'],
-  ['Achou uma falha?', 'reporte em particular pelo GitHub (security.txt e SECURITY.md).'],
-];
-
-function Security() {
-  return (
-    <section id="seguranca" className="ld-sec" aria-labelledby="seg-t">
-      <div className="container">
-        <p className="ld-kicker">
-          <span>06</span> seus dados
-        </p>
-        <h2 id="seg-t" className="ld-h2 ld-h2-wide">
-          O site é público. O que você manda não fica.
-        </h2>
         <div className="ld-checks">
           <div data-reveal>
             <h3>O que acontece com o que você envia</h3>
@@ -480,95 +423,33 @@ function Security() {
             </ul>
           </div>
         </div>
-        <p className="ld-note">A Cloudflare, que faz a entrada, enxerga o tráfego como em qualquer site que ela protege. Tudo o que está acima pode ser conferido no código: <a href={`${REPO}/blob/main/SECURITY.md`} target="_blank" rel="noopener noreferrer">SECURITY.md</a> e <a href={`${REPO}/tree/main/deploy`} target="_blank" rel="noopener noreferrer">deploy/</a>.</p>
+        <p className="ld-note">
+          A Cloudflare, que faz a entrada, enxerga o tráfego como em qualquer site que ela protege. Tudo acima pode ser conferido no código:{' '}
+          <a href={`${REPO}/blob/main/SECURITY.md`} target="_blank" rel="noopener noreferrer">
+            SECURITY.md
+          </a>{' '}
+          e{' '}
+          <a href={`${REPO}/tree/main/deploy`} target="_blank" rel="noopener noreferrer">
+            deploy/
+          </a>
+          .
+        </p>
       </div>
     </section>
   );
 }
 
-/* ─────────────────────────────── origem ─────────────────────────────── */
-
-function Counter({ to, run, fmt }) {
-  const v = useCountUp(to, { run });
-  return <b className="num">{fmt(v)}</b>;
-}
-
-function Origin() {
-  const [ref, inView] = useInView({ threshold: 0.4 });
-  const nf1 = new Intl.NumberFormat('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
-  const nf2 = new Intl.NumberFormat('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-  return (
-    <section id="origem" className="ld-sec ld-sec-alt" aria-labelledby="origem-t">
-      <div className={`container ld-origin${inView ? ' in' : ''}`} ref={ref}>
-        <div className="ld-medal" aria-hidden="true">
-          <svg viewBox="0 0 120 120">
-            <circle className="track" cx="60" cy="60" r="54" />
-            <circle className="arc" cx="60" cy="60" r="54" pathLength="1" />
-          </svg>
-          <span>
-            2<sup>º</sup>
-          </span>
-        </div>
-        <div className="ld-copy" data-reveal>
-          <p className="ld-kicker">
-            <span>07</span> de onde veio
-          </p>
-          <h2 id="origem-t" className="ld-h2">
-            Nasceu num hackathon da Reply. Saiu de lá em 2º lugar.
-          </h2>
-          <p className="ld-p">
-            <b>Hackathon Reply 2026, Code for the Giants.</b> Um dia inteiro, três trilhas e uma banca de quatro jurados da Reply Brasil. Na trilha de IA para análise de causa raiz em logs, o motor que lê milhões de linhas e cita a linha original ficou em segundo. Para o Hack Brasil, ele virou ferramenta de segurança.
-          </p>
-          <div className="ld-reply">
-            <span className="ld-reply-label">a Reply, que avaliou</span>
-            <div>
-              <Counter to={17.3} run={inView} fmt={(v) => `${nf1.format(v)} mil`} />
-              <span>pessoas</span>
-            </div>
-            <div>
-              <Counter to={16} run={inView} fmt={(v) => nf.format(Math.round(v))} />
-              <span>países</span>
-            </div>
-            <div>
-              <Counter to={2.48} run={inView} fmt={(v) => `€ ${nf2.format(v)} bi`} />
-              <span>faturados em 2025</span>
-            </div>
-            <div>
-              <b className="num">1996</b>
-              <span>fundada em Turim</span>
-            </div>
-          </div>
-          <p className="ld-note">
-            Fontes:{' '}
-            <a href="https://www.reply.com/contents/Half_year_Financial_Report_2026.pdf" target="_blank" rel="noopener noreferrer">
-              relatório semestral 2026
-            </a>{' '}
-            (17.297 pessoas em 30/06/2026, 16 países) e{' '}
-            <a href="https://www.reply.com/en/investors" target="_blank" rel="noopener noreferrer">
-              resultados de 2025
-            </a>{' '}
-            (€ 2.483,6 milhões). A Reply não patrocina nem endossa o Sentinela: o 2º lugar é o resultado do hackathon.
-          </p>
-        </div>
-      </div>
-    </section>
-  );
-}
-
-/* ─────────────────────────────── perguntas ─────────────────────────────── */
+/* ─────────────────────────────── 06 perguntas ─────────────────────────────── */
 
 const FAQ = [
-  ['O Sentinela guarda os meus logs?', 'Não. Pelo navegador, o arquivo vai para uma pasta temporária privada do serviço, é analisado e apagado junto com a análise, em até 30 minutos sem uso. Instalado, ele lê os logs no próprio servidor; o que sai de lá são só os avisos, para os canais que você mesmo configurar. Não existe banco de dados, conta nem cookie.'],
-  ['Preciso de IA? Quanto custa?', 'Não precisa. Sem chave, as regras detectam, correlacionam e escrevem o relatório. Com a sua chave (Claude, Gemini, Groq, OpenRouter ou um modelo local no Ollama), o relatório ganha um analista e um revisor. Gemini e Groq têm camada gratuita, e o Ollama roda na sua máquina, de graça.'],
-  ['Quanto ele pesa no servidor?', 'Está medido ao vivo nesta página, na seção “quanto pesa”. Ele lê em streaming (nunca carrega o arquivo inteiro) e o serviço roda com teto de memória e CPU definido no systemd, então não tem como ele tomar a máquina.'],
+  ['O Sentinela guarda os meus logs?', 'Não. Pelo navegador, o que você envia vai para uma pasta temporária privada do serviço, é analisado e apagado junto com a análise, em até 30 minutos sem uso. Instalado, ele lê os logs no próprio servidor; o que sai de lá são só os avisos, para os canais que você mesmo configurar. Não existe banco de dados, conta nem cookie.'],
+  ['Preciso de IA? Quanto custa?', 'Não precisa. Sem chave, as regras detectam, correlacionam e escrevem o relatório. Com a sua chave (Claude, Gemini, Groq ou OpenRouter), o relatório ganha um analista e um revisor. Gemini e Groq têm camada gratuita; instalado, dá para usar um modelo local no Ollama, de graça.'],
+  ['Como sei que ele não inventou nada?', 'Cada afirmação cita a linha original, e você clica para ler. Uma auditoria automática confere todas as citações contra o log e reprova o relatório se alguma não existir. No relatório, o botão "Testar a auditoria" inventa uma citação falsa de propósito para você ver a reprovação acontecer.'],
+  ['Vocês só testaram com dados do próprio gerador?', 'Não. Rodamos o Sentinela em logs públicos de pesquisa (Loghub): 2.000 linhas reais de SSH de um servidor exposto à internet e 2.000 de syslog de um Linux antigo. Nos dois, veredito "tentativa sem sucesso" e nenhuma invasão inventada: o único login aceito veio de um IP sem nenhuma senha errada. E a validação achou um formato antigo de log que não era reconhecido; corrigimos, com teste. Os números e o script estão no README.'],
   ['Ele bloqueia o ataque sozinho?', 'Não, de propósito. Ele só lê e não executa nada no seu servidor. Quando abre um caso, entrega os comandos de contenção prontos (guardar as provas, bloquear o IP, travar a conta, tirar o arquivo do ar) para você revisar e rodar.'],
-  ['E se o invasor apagar os logs?', 'O modo vigia lê cada linha no momento em que ela é escrita: quando o invasor apaga, a linha já foi lida e o aviso já saiu. E apagar o próprio rastro é uma regra da Guarda, que vira alerta de evasão.'],
-  ['Como sei que a IA não inventou nada?', 'Cada afirmação cita a linha original. Uma auditoria automática confere todas as citações contra o log e reprova o relatório se alguma não existir. E você clica na citação e lê a linha.'],
-  ['E se o log tentar enganar a IA?', 'Log é dado não confiável: parte dele é escrita pelo atacante. Texto que tenta dar ordens à IA vira achado de segurança, nunca instrução. O cenário de demonstração tem um caso assim, para você ver acontecendo.'],
   ['Funciona no meu servidor?', 'Linux com auth.log ou secure, syslog ou journald, e access.log do nginx ou do Apache. O instalador cobre Ubuntu 24.04, em x86_64 ou ARM. Pelo navegador, aceita esses formatos, .csv e .zip.'],
   ['Por que não um SIEM, como Wazuh ou Splunk?', 'Eles são ótimos para quem tem uma equipe olhando painel. O Sentinela é para quem não tem: um comando para instalar, um aviso por história em vez de mil alertas, e a prova junto. Dá para usar os dois.'],
-  ['O que é o link de resultado?', 'No fim do laboratório você pode compartilhar a rodada. O resultado vai inteiro dentro do link, assinado pelo servidor: nada fica guardado aqui, e um link alterado não abre.'],
-  ['É de graça? Posso ver o código?', 'Sim e sim. Código aberto, licença MIT, no GitHub, com as 24 regras em YAML e os testes.'],
+  ['Isso foi feito durante o hackathon?', '78% do código atual (18.790 de 23.923 linhas) foi escrito durante o Hack Brasil 2026: a detecção, a Guarda, os casos, o laboratório, o modo vigia e esta interface. O motor que lê milhões de linhas e cita a linha original veio do nosso projeto de código aberto anterior, declarado no primeiro commit do repositório.'],
 ];
 
 function Faq() {
@@ -577,10 +458,10 @@ function Faq() {
       <div className="container ld-faq-wrap">
         <div>
           <p className="ld-kicker">
-            <span>08</span> perguntas
+            <span>06</span> perguntas
           </p>
           <h2 id="faq-t" className="ld-h2">
-            O que costumam perguntar.
+            Perguntas frequentes.
           </h2>
         </div>
         <div className="ld-faq" data-reveal>
@@ -599,7 +480,7 @@ function Faq() {
   );
 }
 
-/* ─────────────────────────────── comecar ─────────────────────────────── */
+/* ─────────────────────────────── 07 comecar ─────────────────────────────── */
 
 function CopyCmd({ text, notify }) {
   const [done, setDone] = useState(false);
@@ -633,7 +514,7 @@ function Start({ onLive, onTool, notify }) {
     <section id="comecar" className="ld-sec ld-start" aria-labelledby="comecar-t">
       <div className="container">
         <p className="ld-kicker">
-          <span>09</span> começar
+          <span>07</span> começar
         </p>
         <h2 id="comecar-t" className="ld-h2 ld-h2-wide">
           Três jeitos de usar. Nenhum pede cadastro.
@@ -650,9 +531,9 @@ function Start({ onLive, onTool, notify }) {
           <article className="ld-way" data-reveal style={{ '--i': 1 }}>
             <span className="ld-way-n">sem instalar</span>
             <h3>No navegador</h3>
-            <p>Envie seus logs (até 50 MB) ou rode um dos cenários prontos, inclusive o de 1 milhão de linhas.</p>
+            <p>Envie seus arquivos de log (até 50 MB, .zip também) ou rode um dos cenários prontos, inclusive o de 1 milhão de linhas.</p>
             <button type="button" className="btn" onClick={onTool}>
-              <Icon name="upload" /> Analisar agora
+              <Icon name="upload" /> Analisar arquivos
             </button>
           </article>
           <article className="ld-way wide" data-reveal style={{ '--i': 2 }}>
@@ -663,7 +544,7 @@ function Start({ onLive, onTool, notify }) {
           </article>
         </div>
         <p className="ld-repo">
-          <Icon name="book" size={18} /> Código aberto (MIT), regras em YAML e testes:{' '}
+          <Icon name="book" size={18} /> Código aberto (MIT), regras em YAML e 66 testes:{' '}
           <a href={REPO} target="_blank" rel="noopener noreferrer">
             github.com/cuLasss/sentinela
           </a>
@@ -675,7 +556,7 @@ function Start({ onLive, onTool, notify }) {
 
 /* ─────────────────────────────── pagina ─────────────────────────────── */
 
-export default function Landing({ onLive, onTool, notify }) {
+export default function Landing({ onLive, onTool, onOpen, notify }) {
   const root = useRef(null);
   const reduce = useReducedMotion();
   // um observador so para a pagina inteira: cada bloco aparece quando chega a tela
@@ -700,14 +581,12 @@ export default function Landing({ onLive, onTool, notify }) {
   }, [reduce]);
   return (
     <div className="ld" ref={root}>
-      <Hero onLive={onLive} onTool={onTool} />
+      <Hero onLive={onLive} />
+      <TryIt onOpen={onOpen} notify={notify} />
       <Funnel />
-      <Proof />
       <LiveSection onLive={onLive} />
-      <Trust />
+      <Inside />
       <Transparency />
-      <Security />
-      <Origin />
       <Faq />
       <Start onLive={onLive} onTool={onTool} notify={notify} />
     </div>

@@ -81,7 +81,9 @@ export const STAGE_LABEL = {
 
 // ─────────────────────────────── regex de formato ─────────────────────────────
 
-const SYSLOG_RE = /^([A-Za-z0-9][\w.-]*)\s+([A-Za-z0-9_][\w./@-]*?)(?:\[(\d+)\])?:\s+([\s\S]*)$/;
+// o programa pode trazer o modulo entre parenteses, como no syslog antigo do
+// Red Hat: "sshd(pam_unix)[19939]: authentication failure; ... rhost=..."
+const SYSLOG_RE = /^([A-Za-z0-9][\w.-]*)\s+([A-Za-z0-9_][\w./@-]*?(?:\([\w-]+\))?)(?:\[(\d+)\])?:\s+([\s\S]*)$/;
 const ACCESS_RE = /^(?:[\w.-]+:\d+ )?(\S+) \S+ (\S+) \[[^\]]+\] "((?:[^"\\]|\\.)*)" (\d{3}) (\d+|-)(?: "((?:[^"\\]|\\.)*)" "((?:[^"\\]|\\.)*)")?/;
 const IPV4 = /^(?:25[0-5]|2[0-4]\d|1?\d?\d)(?:\.(?:25[0-5]|2[0-4]\d|1?\d?\d)){3}$/;
 const isIp = (s) => Boolean(s) && (IPV4.test(s) || (/^[0-9a-f:]+$/i.test(s) && s.includes(':')));
@@ -116,6 +118,11 @@ const SUDO_CMD_RE = /^\s*(\S+) : (?:.*?; )?TTY=(\S+) ; PWD=(\S+) ; USER=(\S+) ; 
 const SUDO_FAIL_RE = /^\s*(\S+) : (?:\d+ incorrect password attempts?|a password is required)/;
 // OpenSSH 9.8+ registra a sessao como "sshd-session" (e "sshd-auth" no 10)
 export const SSHD_PROGRAM = /^sshd(?:-session|-auth)?$/;
+// syslog antigo (Red Hat, anos 2000): o PAM do sshd escreve como "sshd(pam_unix)"
+// e e o UNICO registro da senha errada — nao ha "Failed password" ao lado
+const LEGACY_SSHD_PAM = /^sshd\(pam_unix\)$/;
+const LEGACY_PAM_FAIL_RE = /^authentication failure;.*?rhost=(\S+)(?:\s+user=(\S+))?/;
+const LEGACY_PAM_SESSION_RE = /^session (opened|closed) for user (\S+?)(?:\(uid=\d+\))?(?: by|\s*$)/;
 const SUDO_DENY_RE = /^\s*(\S+) : (?:user NOT in sudoers|user NOT authorized on host|command not allowed)/;
 const SUDO_TRIED_RE = /COMMAND=(.+)$/;
 
@@ -428,6 +435,23 @@ function normalizeSyslog(ev, m) {
   ev.program = program;
   ev.pid = pid ? Number(pid) : null;
   ev.text = text;
+
+  if (LEGACY_SSHD_PAM.test(program)) {
+    ev.program = 'sshd';
+    const f = LEGACY_PAM_FAIL_RE.exec(text);
+    const sess = f ? null : LEGACY_PAM_SESSION_RE.exec(text);
+    if (f) {
+      ev.src_ip = isIp(f[1]) ? f[1] : null;
+      ev.user = f[2] ?? null;
+      ev.auth_method = 'password';
+      applyType(ev, 'auth.ssh.failed', 'warning');
+    } else if (sess) {
+      ev.user = sess[2];
+      applyType(ev, sess[1] === 'opened' ? 'auth.session.opened' : 'auth.session.closed', 'info');
+    }
+    // "check pass; user unknown": sem IP, e a linha seguinte (mesmo pid) traz a falha
+    return;
+  }
 
   if (SSHD_PROGRAM.test(program)) {
     for (const [re, map] of SSH_RULES) {

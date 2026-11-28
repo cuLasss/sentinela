@@ -39,6 +39,8 @@ export const getRaw = (id, eventId, around = 6) => req(`/api/analysis/${id}/raw?
 export const setKey = (id, body) => req(`/api/analysis/${id}/key`, { method: 'POST', body });
 export const clearKey = (id) => req(`/api/analysis/${id}/key`, { method: 'DELETE' });
 export const getReport = (id) => req(`/api/analysis/${id}/report`).then((d) => d.report);
+/** A mesma auditoria contra uma copia do relatorio com uma citacao inventada. */
+export const auditTest = (id) => req(`/api/analysis/${id}/report/teste-auditoria`, { method: 'POST' }).then((d) => d.teste);
 export const reportUrl = (id, ext) => `${BASE}/api/analysis/${id}/report.${ext}`;
 
 // laboratorio ao vivo

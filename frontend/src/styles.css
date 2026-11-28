@@ -2033,6 +2033,41 @@ textarea.input {
   margin: 0;
 }
 
+/* "testar a auditoria": a reprovacao acontecendo, ao lado do selo de verdade */
+.audit-test {
+  padding: 10px 12px;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--r);
+}
+.audit-test-res {
+  display: grid;
+  gap: 6px;
+}
+.audit-test-res strong {
+  color: var(--crit);
+}
+.audit-test-res code {
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: var(--surface-3);
+  font-size: 12px;
+}
+.audit-test-res code.fake,
+.audit-test-res mark {
+  background: var(--crit-soft);
+  color: var(--crit);
+  font-family: var(--mono);
+}
+.audit-test-res blockquote {
+  margin: 0;
+  padding: 8px 12px;
+  border-left: 3px solid var(--crit);
+  border-radius: 0 8px 8px 0;
+  background: var(--surface-2);
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+
 /* ───────────────────────────── responsivo ───────────────────────────── */
 @media (max-width: 1100px) {
   .workspace {

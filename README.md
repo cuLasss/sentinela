@@ -177,10 +177,27 @@ Basta salvar o arquivo em `backend/rules/`. Uma regra inválida derruba a análi
 - **Servidor**: escuta só no loopback, com usuário sem privilégio em sandbox do systemd (sistema de arquivos somente leitura para o processo, inclusive o próprio código) e exposição por túnel da Cloudflare, sem nenhuma porta aberta.
 - **Achou uma falha?** [`SECURITY.md`](SECURITY.md) e `/.well-known/security.txt`: reporte em particular pelo GitHub.
 
+## Validação com log de fora
+
+Os cenários de demonstração são sintéticos e saem do nosso gerador, então também rodamos o Sentinela em logs que **não** vieram dele: o dataset público de pesquisa [Loghub](https://github.com/logpai/loghub), com 2.000 linhas reais de SSH de um servidor exposto à internet e 2.000 de syslog de um Linux antigo. Os arquivos não entram neste repositório; o script imprime só números agregados, sem IP, conta ou nome de máquina:
+
+```bash
+node backend/scripts/validar.mjs OpenSSH_2k.log
+node backend/scripts/validar.mjs Linux_2k.log
+```
+
+| Log | Linhas | Eventos de segurança | IPs atacando | Alertas | Casos | Veredito |
+|---|---|---|---|---|---|---|
+| OpenSSH_2k | 2.000 | 1.132 | 12 (+14 de ruído) | 9: força bruta 4, spray de senha 4, login por senha 1 | 0 | tentativa sem sucesso |
+| Linux_2k | 2.000 | 561 | 22 (+5 de ruído) | 2: força bruta | 0 | tentativa sem sucesso |
+
+- O único login aceito do OpenSSH_2k veio de um IP sem nenhuma senha errada: o Sentinela o classificou como legítimo, sem inventar invasão no meio de 520 senhas erradas.
+- A validação achou um buraco: o syslog antigo do Red Hat registra a senha errada como `sshd(pam_unix)`, e esse é o único registro dela. O normalizador não reconhecia o formato (0 eventos de segurança e veredito errado). Corrigido, com teste.
+
 ## Testes
 
 ```bash
-cd backend && npm test    # 64 testes
+cd backend && npm test    # 66 testes
 ```
 
 Os testes cobrem:
@@ -191,6 +208,8 @@ Os testes cobrem:
 - o laboratório ao vivo (termina igual ao upload, com os avisos da história) e o modo vigia de ponta a ponta (histórico lido em silêncio, aviso do que é novo, rotação do log);
 - falsos positivos conhecidos: log só com tentativas não vira "incidente confirmado" e site que responde 200 para tudo não vira web shell;
 - o link de resultado (abre o que foi assinado, recusa qualquer letra trocada) e o resumo da semana (tentativas sem contar duas vezes, IPs, contas, caminhos, próximo envio);
+- "testar a auditoria": o relatório verdadeiro passa e a cópia com uma citação inventada é rejeitada;
+- o syslog antigo do Red Hat (`sshd(pam_unix)`), achado pela validação com log de fora;
 - robustez da demonstração pública: upload cortado no meio não derruba o servidor, zip que mente o tamanho não passa do teto de extração e linha de log feita para travar as expressões regulares é lida em milissegundos;
 - o modo degradado com um provedor de IA fora do ar;
 - uma guarda que falha se vocabulário de outro domínio ou identificador de terceiros voltar ao código.
