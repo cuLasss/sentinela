@@ -11,7 +11,10 @@ import { DEFAULT_CONTEXT_SUFFIX, normalizeHistory } from './prompt-envelope.js';
  * ~25k tokens de contexto vem do cache em vez de serem reprocessados.
  */
 
-export const DEFAULT_MODEL = 'claude-opus-5';
+export const DEFAULT_MODEL = 'claude-opus-5-5';
+
+// modelos que aceitam o fallback do servidor em caso de recusa (Haiku nao tem)
+const SERVER_FALLBACK = new Set(['claude-opus-5-5', 'claude-opus-5', 'claude-sonnet-5-5', 'claude-fable-5-2', 'claude-fable-5-1']);
 
 export function makeClient(apiKey) {
   if (!apiKey) throw new Error('Nenhuma chave de API na sessao. Configure sua chave no dashboard.');
@@ -69,10 +72,12 @@ export function buildRequest({ bundle, history = [], question, model = DEFAULT_M
     // adaptive: o modelo decide quanto pensar. Correlacao de timeline se beneficia
     // de raciocinio; perguntas de acompanhamento simples nao pagam por ele.
     thinking: { type: 'adaptive', display: 'summarized' },
+    // investigacao de incidente e trabalho que pede raciocinio: esforco alto
+    // explicito (no Opus 5.5 o padrao e medium)
+    output_config: { effort: 'high' },
     // logs de brute-force e varredura de porta as vezes disparam classificador de
     // seguranca. O fallback do servidor evita que a demo morra numa recusa.
-    betas: ['server-side-fallback-2026-07-01'],
-    fallbacks: 'default',
+    ...(SERVER_FALLBACK.has(model) ? { betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' } : {}),
   };
 }
 

@@ -11,6 +11,8 @@ import { docx, printableHtml } from '../report/export.js';
 import { generateAuditedReport, drainReportStage } from '../ai/report-engine.js';
 import { listScenarios, scenarioPaths } from '../demo/scenarios.js';
 import { VERDICT_LABEL } from '../pipeline/context.js';
+import { buildRuleReport } from '../report/deterministic.js';
+import { auditReport } from '../ai/report-quality.js';
 
 const ok = (res, data) => res.json({ ok: true, ...data });
 const fail = (res, code, message) => res.status(code).json({ ok: false, error: message });
@@ -267,27 +269,69 @@ export function mountAnalysisRoutes(app) {
    */
   app.post('/api/analysis/:id/report', withAnalysis(async (a, req, res) => {
     if (!a.prompt) throw new Error('Análise ainda não está pronta');
-    if (!a.apiKey) throw new Error('Conecte uma chave de IA para gerar o relatório narrado.');
+    // auto: com chave, IA (Analista → Revisor); sem chave, regras. "regras" forca o modo sem IA.
+    const mode = String(req.query.mode ?? req.body?.mode ?? 'auto');
     const review = req.query.review !== '0' && req.body?.review !== false;
+    const useAi = mode !== 'regras' && Boolean(a.apiKey);
 
     const send = sse(res);
     const controller = new AbortController();
     res.on('close', () => controller.abort());
+
+    /** Relatorio por regras: mesmos cabecalhos, mesma auditoria, nenhuma chamada externa. */
+    const ruleReport = (fallbackReason = null) => {
+      send({ type: 'stage', stage: 'regras', headers: REPORT_HEADERS });
+      const { markdown } = buildRuleReport(a.context);
+      for (const part of markdown.split(/\n(?=## )/)) send({ type: 'text', stage: 'regras', text: `${part}\n` });
+      const quality = auditReport(markdown, a.context);
+      a.report = {
+        mode: 'regras',
+        final: markdown,
+        quality,
+        fallback_reason: fallbackReason,
+        review_applied: false,
+        created_at: new Date().toISOString(),
+        provider: null,
+      };
+      send({ type: 'report_done', mode: 'regras', fallback_reason: fallbackReason, quality });
+    };
+
     try {
-      a.report = await generateAuditedReport({
-        apiKey: a.apiKey,
-        providerConfig: a.providerConfig ?? { provider: DEFAULT_PROVIDER },
-        analystBundle: { prompt: a.prompt },
-        reviewerBundle: { prompt: { ...a.prompt, system: REVIEWER_INSTRUCTIONS } },
-        analystQuestion: REPORT_QUESTION,
-        reviewerQuestion: (draft) => `Relatório do analista para revisar:\n\n${draft}`,
-        context: a.context,
-        review,
-        signal: controller.signal,
-        send,
-        headers: REPORT_HEADERS,
-      });
+      if (!useAi) {
+        ruleReport();
+        return;
+      }
+      try {
+        a.report = await generateAuditedReport({
+          apiKey: a.apiKey,
+          providerConfig: a.providerConfig ?? { provider: DEFAULT_PROVIDER },
+          analystBundle: { prompt: a.prompt },
+          reviewerBundle: { prompt: { ...a.prompt, system: REVIEWER_INSTRUCTIONS } },
+          analystQuestion: REPORT_QUESTION,
+          reviewerQuestion: (draft) => `Relatório do analista para revisar:\n\n${draft}`,
+          context: a.context,
+          review,
+          signal: controller.signal,
+          send,
+          headers: REPORT_HEADERS,
+        });
+      } catch (err) {
+        if (controller.signal.aborted) return;
+        // modo degradado: a IA caiu no meio (cota, rede, chave) — o operador
+        // nao fica sem resposta
+        send({ type: 'fallback', message: `A IA não respondeu (${err.message}). Gerando o relatório pelas regras do Sentinela.` });
+        ruleReport(`IA indisponível: ${err.message}`);
+        return;
+      }
       a.report.mode = 'ia';
+      // a auditoria e a ultima palavra: relatorio com citacao inventada ou
+      // formato quebrado nao chega ao operador como se fosse valido
+      if (a.report.quality?.grade === 'rejeitado') {
+        const why = a.report.quality.errors.join('; ');
+        send({ type: 'fallback', message: `O relatório da IA foi rejeitado pela auditoria (${why}). Mostrando o relatório pelas regras.` });
+        ruleReport(`relatório da IA rejeitado pela auditoria: ${why}`);
+        return;
+      }
       send({ type: 'report_done', mode: 'ia', reviewed: a.report.review_applied, review_fallback: a.report.review_fallback, quality: a.report.quality });
     } catch (err) {
       send({ type: 'error', message: err.message });
