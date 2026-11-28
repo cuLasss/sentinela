@@ -463,13 +463,16 @@
 }
 .notifs {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
   margin: 0;
   padding: 0;
   list-style: none;
 }
 .notif {
+  min-width: 0;
   overflow: hidden;
+  overflow-wrap: anywhere;
   border-radius: 18px;
   background: rgba(245, 248, 252, 0.93);
   color: #0f1722;

@@ -465,7 +465,9 @@ export default function LabView({ onOpen, notify }) {
       {ended && (
         <section className="card card-pad lab-end" aria-live="polite">
           <div>
-            <h2 className="card-title">Pronto: {n(lab.lines)} linhas em {Math.round(lab.elapsed_ms / 1000)} s</h2>
+            <h2 className="card-title">
+              {lab.reason === 'tempo' ? `Encerrado pelo limite de 10 minutos da demonstração: ${n(lab.lines)} linhas processadas` : `Pronto: ${n(lab.lines)} linhas em ${Math.round(lab.elapsed_ms / 1000)} s`}
+            </h2>
             <p className="muted">
               {n(counters?.alertas ?? 0)} alertas da Guarda viraram {view?.cases?.length ?? 0} caso e {notices.length} avisos no celular — o resto ficou na triagem, explicado no diário. O laboratório agora é uma análise completa: relatório auditado, evidência clicável e perguntas.
             </p>

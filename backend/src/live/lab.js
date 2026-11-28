@@ -22,7 +22,7 @@ import { createNotifier, ntfy } from './notify.js';
 const TICK_MS = 100;
 // segundos de log por segundo de relogio
 export const SPEEDS = { rapido: 7200, lento: 45 };
-const FIXED = new Set([1, 10, 45, 600, 7200, 36000]);
+const FIXED = new Set([45, 600, 7200, 36000]);
 const SLOW_HOLD_MS = 4 * 60_000; // camera lenta dura 4 min de log depois do ultimo alerta alto
 const ATTACK_HOLD_MS = 2 * 60_000; // ...e 2 min depois da ultima acao de ataque na linha
 const MAX_FEED_PER_TICK = 40_000; // o laco de eventos nunca trava, nem pulando para o fim
@@ -31,6 +31,8 @@ const SHOW_SIGNAL = 4; // amostra de tentativas/varreduras por tick
 const SHOW_NORMAL = 6; // amostra do trafego comum por tick
 const RECENT = 120; // linhas guardadas para quem conecta no meio
 const IDLE_ABORT_MS = 90_000; // ninguem olhando: encerra e libera a maquina
+// teto de vida: laboratorio pausado em quatro abas nao pode prender a demo de todos
+const MAX_LAB_MS = 10 * 60_000;
 // ~130 MB por laboratorio rodando (medido): 4 cabem com folga ao lado de uma analise grande
 export const MAX_LABS = Number(process.env.SENTINELA_MAX_LABS ?? 4);
 const SEV = { info: 0, baixa: 1, media: 2, alta: 3, critica: 4 };
@@ -86,6 +88,7 @@ export function describeLab(lab) {
     progress: lab.state === 'fim' ? 1 : Math.min(0.99, read / total),
     lines: lab.lines,
     elapsed_ms: Date.now() - lab.started,
+    reason: lab.reason,
     first_alert_ms: lab.firstNoticeLatency,
   };
 }
@@ -204,6 +207,8 @@ async function peek(lab) {
 
 async function tick(lab) {
   if (lab.busy || lab.state === 'fim') return;
+  lab.a.touched_at = Date.now(); // pausado tambem conta como vivo para o faxineiro
+  if (Date.now() - lab.started > MAX_LAB_MS) return finish(lab, 'tempo');
   // ninguem olhando ha um tempo: encerra e libera a maquina
   if (lab.subs.size === 0) {
     lab.idleSince ??= Date.now();
