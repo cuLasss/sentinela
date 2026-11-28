@@ -17,7 +17,6 @@
     "busboy": "^1.6.0",
     "cors": "^2.8.5",
     "express": "^4.22.3",
-    "mongodb": "^7.5.0",
     "node-stream-zip": "^1.16.0",
     "openai": "^7.5.0",
     "ssh2": "^1.16.0",

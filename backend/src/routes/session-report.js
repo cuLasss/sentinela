@@ -1,7 +1,7 @@
 import * as pool from '../ssh/pool.js';
 import { renderForPrompt } from '../reduce/bundle.js';
 import { DEFAULT_PROVIDER } from '../ai/analyst.js';
-import { REPORT_HEADERS } from '../ai/prompt-trace.js';
+import { REPORT_HEADERS } from '../ai/prompt-analise.js';
 import {
   SSH_REPORT_INSTRUCTIONS,
   SSH_REVIEWER_INSTRUCTIONS,

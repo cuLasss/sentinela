@@ -1,0 +1,284 @@
+/**
+ * ATORES — quem fez o que, contado em codigo sobre o lote inteiro.
+ *
+ * Um IP que errou a senha uma vez e um IP que testou 23 usuarios e depois
+ * entrou nao sao "dois eventos de autenticacao": sao um ruido e um invasor. O
+ * analista humano pensa por ATOR; o indice faz o mesmo, em memoria constante
+ * (contadores por IP, amostras limitadas), para que um access log de um milhao
+ * de linhas vire algumas dezenas de linhas de contexto.
+ *
+ * O PAPEL de cada ator e decidido aqui, por regra explicita — nao pelo modelo:
+ *   invasor   tentou (forca bruta ou exploracao) E obteve acesso
+ *   atacante  tentou de forma sistematica e nao obteve acesso
+ *   ruido     poucas tentativas soltas: a radiacao de fundo de qualquer IP publico
+ *   crawler   robo de busca conhecido, sem sinal de ataque (operacional, benigno)
+ *   legitimo  acesso aceito sem historico de tentativa
+ *   normal    so trafego comum
+ * E isso que alimenta as tres familias de hipotese sem chutar: o crawler e a
+ * hipotese operacional, o ruido e a tentativa sem sucesso, o invasor e o caso.
+ */
+
+import { isPrivateIp } from './normalize.js';
+
+const MAX_USERS = 200;
+const MAX_PATHS = 12;
+const SAMPLE_PER_TYPE = 3;
+const SAMPLE_ACCEPTED = 10;
+
+const SSH_FAIL = new Set(['auth.ssh.failed', 'auth.ssh.max_attempts', 'auth.pam_fail']);
+const ACCEPTED = new Set(['auth.ssh.accepted', 'auth.ssh.root_accepted']);
+const WEB_ATTACK = new Set(['web.attack', 'web.webshell']);
+
+function newActor(ip) {
+  return {
+    ip,
+    private: isPrivateIp(ip),
+    first_ts: null,
+    last_ts: null,
+    events: 0,
+    ssh: { failed: 0, invalid_user: 0, root_attempts: 0, probes: 0, users: new Set(), users_overflow: 0, accepted: [] },
+    web: { requests: 0, status: { '2xx': 0, '3xx': 0, '4xx': 0, '5xx': 0 }, attacks: {}, scans: 0, crawler: 0, ua: {}, ua_sample: null, paths: [], webshell_ok: 0 },
+    injection: 0,
+    firewall_blocks: 0,
+    samples: [],
+    _sampled: {},
+  };
+}
+
+function sample(actor, ev, key, max = SAMPLE_PER_TYPE) {
+  const n = actor._sampled[key] ?? 0;
+  if (n >= max) return;
+  actor._sampled[key] = n + 1;
+  actor.samples.push(ev);
+}
+
+export function createActorIndex({ maxActors = 200_000 } = {}) {
+  const actors = new Map();
+  const accounts = new Map();
+  const hosts = new Map();
+  let overflow = 0;
+
+  const actorOf = (ip) => {
+    let a = actors.get(ip);
+    if (!a) {
+      if (actors.size >= maxActors) {
+        overflow += 1;
+        return null;
+      }
+      a = newActor(ip);
+      actors.set(ip, a);
+    }
+    return a;
+  };
+
+  const accountOf = (host, user) => {
+    const key = `${host ?? '?'}|${user}`;
+    let c = accounts.get(key);
+    if (!c) {
+      c = { host: host ?? null, user, failed_against: 0, invalid: false, logins: [], sudo: 0, suspicious_cmds: 0, created: null, first_ts: null, last_ts: null };
+      accounts.set(key, c);
+    }
+    return c;
+  };
+
+  return {
+    feed(ev) {
+      if (ev.host) {
+        let h = hosts.get(ev.host);
+        if (!h) hosts.set(ev.host, (h = { host: ev.host, events: 0, programs: {}, first_ts: ev.ts, last_ts: ev.ts }));
+        h.events += 1;
+        h.last_ts = ev.ts;
+        if (ev.program) h.programs[ev.program] = (h.programs[ev.program] ?? 0) + 1;
+      }
+
+      const t = ev.event_type;
+      if (ev.src_ip) {
+        const a = actorOf(ev.src_ip);
+        if (a) {
+          a.events += 1;
+          a.first_ts ??= ev.ts;
+          a.last_ts = ev.ts;
+
+          if (SSH_FAIL.has(t)) {
+            a.ssh.failed += 1;
+            if (ev.invalid_user) a.ssh.invalid_user += 1;
+            if (ev.user === 'root') a.ssh.root_attempts += 1;
+            // a ULTIMA falha antes do sucesso e o que fecha a rajada na linha do tempo
+            a.ssh.last_fail = ev;
+            sample(a, ev, t);
+          } else if (t === 'auth.ssh.invalid_user') {
+            sample(a, ev, t, 1);
+          } else if (ACCEPTED.has(t)) {
+            if (a.ssh.accepted.length < SAMPLE_ACCEPTED) a.ssh.accepted.push({ user: ev.user, method: ev.auth_method, ts: ev.ts, ev });
+            sample(a, ev, t, SAMPLE_ACCEPTED);
+          } else if (t === 'net.ssh.probe' || t === 'auth.ssh.preauth_close') {
+            a.ssh.probes += 1;
+          } else if (t === 'net.firewall.block') {
+            a.firewall_blocks += 1;
+          }
+          if (ev.user && (SSH_FAIL.has(t) || t === 'auth.ssh.invalid_user' || ACCEPTED.has(t))) {
+            if (a.ssh.users.size < MAX_USERS) a.ssh.users.add(ev.user);
+            else if (!a.ssh.users.has(ev.user)) a.ssh.users_overflow += 1;
+          }
+
+          if (ev.kind === 'web') {
+            const w = a.web;
+            w.requests += 1;
+            const cls = `${Math.floor(ev.http.status / 100)}xx`;
+            if (w.status[cls] !== undefined) w.status[cls] += 1;
+            w.ua[ev.http.ua_class] = (w.ua[ev.http.ua_class] ?? 0) + 1;
+            w.ua_sample ??= ev.http.ua;
+            if (t === 'web.scan') {
+              w.scans += 1;
+              sample(a, ev, t);
+            } else if (WEB_ATTACK.has(t)) {
+              for (const label of ev.attack ?? []) {
+                w.attacks[label] = (w.attacks[label] ?? 0) + 1;
+                sample(a, ev, `web:${label}`, 2);
+              }
+              if (t === 'web.webshell' && ev.http.status < 400) w.webshell_ok += 1;
+            } else if (t === 'web.crawler') {
+              w.crawler += 1;
+              sample(a, ev, t, 1);
+            } else if (t === 'web.server_error') {
+              sample(a, ev, t, 2);
+            }
+            if ((t === 'web.scan' || WEB_ATTACK.has(t)) && w.paths.length < MAX_PATHS) w.paths.push(ev.http.path.slice(0, 120));
+          }
+
+          if (ev.injection) {
+            a.injection += 1;
+            sample(a, ev, 'injection', 3);
+          }
+        }
+      }
+
+      // conta local: alvo da tentativa, quem entrou, quem executou
+      if (ev.user && ev.kind === 'syslog') {
+        const c = accountOf(ev.host, ev.user);
+        c.first_ts ??= ev.ts;
+        c.last_ts = ev.ts;
+        if (SSH_FAIL.has(t)) {
+          c.failed_against += 1;
+          if (ev.invalid_user) c.invalid = true;
+        } else if (ACCEPTED.has(t) && c.logins.length < 50) c.logins.push({ ip: ev.src_ip, method: ev.auth_method, ts: ev.ts });
+        if (ev.via === 'sudo') {
+          c.sudo += 1;
+          if (ev.level === 'err' || ev.level === 'warning') c.suspicious_cmds += 1;
+        }
+        // conta criada: o nome vem do comando (useradd ... nome) ou da linha do useradd
+        if (t === 'persistence.account' || t === 'privesc.uid0_account') {
+          const created = ev.via ? createdName(ev.cmd) : ev.user;
+          if (created) {
+            const n = accountOf(ev.host, created);
+            n.created = { ts: ev.ts, by: ev.via ? ev.user : null, uid0: t === 'privesc.uid0_account' };
+          }
+        }
+      }
+    },
+
+    result({ top = 60 } = {}) {
+      const list = [];
+      const byRole = { invasor: 0, atacante: 0, ruido: 0, crawler: 0, legitimo: 0, normal: 0 };
+      for (const a of actors.values()) {
+        const r = classifyActor(a);
+        a.role = r.role;
+        a.score = r.score;
+        byRole[r.role] += 1;
+        list.push(a);
+      }
+      list.sort((x, y) => y.score - x.score || y.events - x.events);
+      const view = (a) => ({
+        ip: a.ip,
+        private: a.private,
+        role: a.role,
+        score: a.score,
+        first_ts: a.first_ts,
+        last_ts: a.last_ts,
+        events: a.events,
+        ssh: {
+          failed: a.ssh.failed,
+          invalid_user: a.ssh.invalid_user,
+          root_attempts: a.ssh.root_attempts,
+          probes: a.ssh.probes,
+          users_tried: a.ssh.users.size + a.ssh.users_overflow,
+          users_sample: [...a.ssh.users].slice(0, 12),
+          accepted: a.ssh.accepted,
+          last_fail: a.ssh.last_fail ?? null,
+        },
+        web: { ...a.web, ua: a.web.ua },
+        injection: a.injection,
+        firewall_blocks: a.firewall_blocks,
+        samples: a.samples,
+      });
+      return {
+        total: actors.size,
+        overflow,
+        by_role: byRole,
+        top: list.slice(0, top).map(view),
+        // os papeis "barulhentos" agregados: o contexto precisa do TAMANHO do
+        // ruido, nao de cada IP
+        background: summarizeBackground(list),
+        accounts: [...accounts.values()].sort((x, y) => y.suspicious_cmds - x.suspicious_cmds || y.failed_against - x.failed_against).slice(0, 40),
+        hosts: [...hosts.values()],
+      };
+    },
+  };
+}
+
+const createdName = (cmd) => {
+  const tokens = String(cmd ?? '').trim().split(/\s+/);
+  for (let i = tokens.length - 1; i > 0; i--) {
+    const tk = tokens[i];
+    if (tk.startsWith('-')) continue;
+    // valor de opcao (-u 0, -g 0, -s /bin/bash) nao e o nome
+    if (tokens[i - 1]?.startsWith('-') && /^-[a-zA-Z]$/.test(tokens[i - 1]) && !/^-[mMNrUloD]$/.test(tokens[i - 1])) continue;
+    return tk;
+  }
+  return null;
+};
+
+export function classifyActor(a) {
+  const attempts = a.ssh.failed;
+  const users = a.ssh.users.size + a.ssh.users_overflow;
+  const webAttacks = Object.values(a.web.attacks).reduce((s, n) => s + n, 0);
+  const success = a.ssh.accepted.length > 0;
+  const systematic = attempts >= 5 || users >= 3 || webAttacks >= 3 || a.web.scans >= 5;
+
+  if ((success && (attempts >= 5 || webAttacks >= 3)) || a.web.webshell_ok > 0) {
+    return { role: 'invasor', score: 10_000 + attempts + webAttacks * 5 };
+  }
+  if (systematic || a.injection > 0) {
+    return { role: 'atacante', score: 1_000 + attempts + users * 2 + webAttacks * 5 + a.web.scans + a.injection * 50 };
+  }
+  if (a.web.crawler > 0 && webAttacks === 0 && a.web.scans === 0) return { role: 'crawler', score: 10 + Math.min(9, Math.log10(a.web.crawler + 1)) };
+  if (success) return { role: 'legitimo', score: 20 + a.ssh.accepted.length };
+  if (attempts || a.ssh.probes || a.web.scans || webAttacks || a.firewall_blocks) return { role: 'ruido', score: 50 + attempts + a.web.scans };
+  return { role: 'normal', score: Math.min(9, Math.log10(a.events + 1)) };
+}
+
+function summarizeBackground(list) {
+  const out = { ruido: { actors: 0, ssh_failed: 0, probes: 0, scans: 0 }, atacante_sem_sucesso: { actors: 0, ssh_failed: 0, web_attacks: 0, scans: 0 }, crawler: { actors: 0, requests: 0, names: {} }, normal: { actors: 0, requests: 0 } };
+  for (const a of list) {
+    if (a.role === 'ruido') {
+      out.ruido.actors += 1;
+      out.ruido.ssh_failed += a.ssh.failed;
+      out.ruido.probes += a.ssh.probes;
+      out.ruido.scans += a.web.scans;
+    } else if (a.role === 'atacante') {
+      out.atacante_sem_sucesso.actors += 1;
+      out.atacante_sem_sucesso.ssh_failed += a.ssh.failed;
+      out.atacante_sem_sucesso.web_attacks += Object.values(a.web.attacks).reduce((s, n) => s + n, 0);
+      out.atacante_sem_sucesso.scans += a.web.scans;
+    } else if (a.role === 'crawler') {
+      out.crawler.actors += 1;
+      out.crawler.requests += a.web.requests;
+      const name = /Googlebot|bingbot|DuckDuckBot|YandexBot|Baiduspider|Applebot|AhrefsBot|SemrushBot/i.exec(a.web.ua_sample ?? '')?.[0] ?? 'outro';
+      out.crawler.names[name] = (out.crawler.names[name] ?? 0) + 1;
+    } else if (a.role === 'normal') {
+      out.normal.actors += 1;
+      out.normal.requests += a.web.requests;
+    }
+  }
+  return out;
+}

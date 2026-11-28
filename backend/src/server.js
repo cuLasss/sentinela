@@ -1,10 +1,12 @@
 // primeiro de tudo: .env.local no ambiente (sem sobrescrever o que veio de fora).
-// MONGODB_URI vive ali, e a memoria de casos e lida na primeira analise.
 import './env.js';
 
 import express from 'express';
 import cors from 'cors';
 import { createServer } from 'node:http';
+import { existsSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
 import { WebSocketServer } from 'ws';
 
 import * as pool from './ssh/pool.js';
@@ -15,19 +17,39 @@ import { createHash } from 'node:crypto';
 import { collectMetrics, forgetSession } from './collect/metrics.js';
 import { buildBundle, renderForPrompt } from './reduce/bundle.js';
 import { streamAnalysis, catalog, DEFAULT_PROVIDER } from './ai/analyst.js';
-import { mountAnalysisRoutes } from './routes/analysis.js';
+import { mountAnalysisRoutes, PUBLIC_DEMO } from './routes/analysis.js';
+import { startJanitor } from './pipeline/analysis.js';
 import { mountSessionReportRoutes } from './routes/session-report.js';
 import { mountProfileRoutes } from './routes/profiles.js';
-import { mountMemoryRoutes } from './routes/memory.js';
-import * as memory from './memory/cases.js';
 import * as profiles from './ssh/profiles.js';
 import { PROVIDERS } from './ai/providers.js';
 
 const PORT = Number(process.env.PORT ?? 4000);
 const app = express();
 
-app.use(cors({ origin: true }));
+// O front e servido pela MESMA origem (express.static abaixo; em dev, o proxy do
+// Vite). CORS so existe se alguem configurar origens explicitamente — nunca
+// "qualquer origem", que deixaria outro site usar a API com o navegador da vitima.
+const CORS_ORIGINS = (process.env.SENTINELA_CORS_ORIGINS ?? '').split(',').map((s) => s.trim()).filter(Boolean);
+if (CORS_ORIGINS.length) app.use(cors({ origin: CORS_ORIGINS }));
+app.disable('x-powered-by');
+app.set('trust proxy', 'loopback');
+app.use((_req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  next();
+});
 app.use(express.json({ limit: '2mb' }));
+
+// Demonstracao publica: a coleta via SSH conectaria ESTE servidor a maquinas de
+// terceiros. Fica desligada — ferramenta de seguranca so roda em sistema proprio.
+if (PUBLIC_DEMO) {
+  app.use(['/api/connect', '/api/session', '/api/profiles'], (_req, res) =>
+    res.status(403).json({ ok: false, error: 'A coleta via SSH está disponível na versão instalada do Sentinela, não na demonstração pública.' }),
+  );
+}
 
 // NAO logamos corpo de requisicao em lugar nenhum: /api/connect carrega senha SSH
 // e chave privada, e /api/session/:id/key carrega a chave de API do usuario.
@@ -372,12 +394,24 @@ function parseWindow(body = {}) {
   };
 }
 
-// rotas da Trilha A (analise por arquivo / pasta) — SDD §10
+// analise de incidente por arquivo, pasta ou cenario de demonstracao
 mountAnalysisRoutes(app);
+// coleta ao vivo via SSH (sem agente) e relatorio da janela coletada
 mountSessionReportRoutes(app);
 mountProfileRoutes(app);
-// memoria de casos (SDD §17): incidentes ja analisados viram contexto do proximo
-mountMemoryRoutes(app);
+startJanitor();
+
+app.use('/api', (_req, res) => res.status(404).json({ ok: false, error: 'rota não encontrada' }));
+
+// Producao: o backend serve o front compilado (uma origem so, sem CORS).
+const DIST = process.env.SENTINELA_FRONTEND_DIST ?? fileURLToPath(new URL('../../frontend/dist/', import.meta.url));
+if (existsSync(join(DIST, 'index.html'))) {
+  app.use(express.static(DIST, { index: false, maxAge: '1h', setHeaders: (res, file) => file.endsWith('.html') && res.setHeader('Cache-Control', 'no-cache') }));
+  app.get('*', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-cache');
+    res.sendFile(join(DIST, 'index.html'));
+  });
+}
 
 const server = createServer(app);
 
@@ -388,6 +422,7 @@ const server = createServer(app);
 const wss = new WebSocketServer({ server, path: '/ws' });
 
 wss.on('connection', (ws, req) => {
+  if (PUBLIC_DEMO) return ws.close(1008, 'coleta SSH desativada na demonstracao publica');
   const sessionId = new URL(req.url, 'http://x').searchParams.get('session');
   let session;
   try {
@@ -436,9 +471,5 @@ server.listen(PORT, HOST, () => {
   const gratis = Object.entries(PROVIDERS).filter(([, p]) => p.free).map(([id]) => id);
   console.log(`backend em http://localhost:${PORT}`);
   console.log(`provedor padrao: ${DEFAULT_PROVIDER} | com tier gratuito: ${gratis.join(', ')}`);
-  // sem banco o produto roda igual (so nao ha precedente); dizer qual dos dois
-  // evita descobrir no meio da demo que a memoria estava desligada
-  memory.status().then((m) => {
-    console.log(m.enabled ? `memoria de casos: ${m.target} · ${m.cases} caso(s), ${m.validated} validado(s)` : `memoria de casos: desligada (${m.reason})`);
-  });
+  if (PUBLIC_DEMO) console.log('modo demonstracao publica: coleta SSH e pasta do servidor desativadas');
 });

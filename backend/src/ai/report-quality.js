@@ -1,41 +1,47 @@
-import { REPORT_HEADERS } from './prompt-trace.js';
+import { REPORT_HEADERS, VERDICTS } from './prompt-analise.js';
 
 const EVENT_RE = /\bev_\d{5}\b/g;
 const SOURCE_RE = /\[fonte:([a-z_]+)\]/gi;
-const CASE_RE = /\bcaso_[0-9a-f]{6}\b/gi;
 
-// Tem que casar com os blocos que `trace/context.js` emite de fato. Cada bloco
-// novo no contexto sem entrada aqui vira "fonte desconhecida" e REJEITA um
-// relatorio correto — foi o que aconteceu com grafo, producao e sessao: o
-// modelo citou a fonte certa e a auditoria disse que era invencao.
+// Blocos que o contexto pode conter. A lista de verdade de cada analise vem de
+// `context.known_sources` (derivada do proprio prompt); esta e a rede de base.
 const KNOWN_SOURCES = new Set([
   'ambiente',
   'fontes',
   'funil',
+  'triagem',
+  'alertas',
+  'atores',
+  'sessoes_de_login',
+  'linha_do_tempo',
+  'ruido_de_fundo',
+  'tentativas_de_injecao',
+  'rajadas_operacionais',
   'assinaturas',
-  'modos_de_falha',
-  'handshake_de_liberacao',
-  'grafo_de_dependencias',
-  'producao',
-  'anomalias',
-  'fora_de_ciclo',
-  'casos_anteriores',
-  // uma sessao e citada como "sessao cy_00014": o SOURCE_RE devolve so a
-  // primeira palavra, entao basta o nome do bloco
-  'sessao',
   'lacunas',
 ]);
 
+// cabecalho comparado sem acento e sem caixa: "Hipoteses" e "Hipóteses" sao o
+// mesmo titulo; o que importa e a secao existir, na ordem, uma vez so
+export const fold = (s) =>
+  String(s ?? '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim();
+const CANON = new Map(REPORT_HEADERS.map((h) => [fold(h), h]));
+
 const uniq = (xs) => [...new Set(xs)];
 
-function parseSections(markdown) {
+export function parseSections(markdown) {
   const matches = [];
   const re = /^##\s+(.+?)\s*$/gm;
   let m;
   while ((m = re.exec(markdown))) {
-    matches.push({ title: m[1].trim(), start: m.index, bodyStart: re.lastIndex });
+    const raw = m[1].replace(/[*_`]/g, '').trim();
+    matches.push({ title: CANON.get(fold(raw)) ?? raw, start: m.index, bodyStart: re.lastIndex });
   }
-
   return matches.map((h, i) => ({
     title: h.title,
     body: markdown.slice(h.bodyStart, matches[i + 1]?.start ?? markdown.length).trim(),
@@ -43,8 +49,8 @@ function parseSections(markdown) {
 }
 
 /**
- * Auditoria deterministica da ultima fronteira antes de exibir/salvar o texto.
- * Nao tenta decidir se a causa raiz esta certa — isso exige o Revisor —, mas
+ * Auditoria deterministica da ultima fronteira antes de exibir o texto.
+ * Nao decide se a conclusao esta certa — isso e trabalho do Revisor —, mas
  * impede que formato quebrado e citacao inexistente parecam um relatorio valido.
  */
 export function auditReport(markdown, context = {}) {
@@ -55,30 +61,28 @@ export function auditReport(markdown, context = {}) {
   const unexpectedHeaders = titles.filter((h) => !REPORT_HEADERS.includes(h));
   const duplicateHeaders = uniq(titles.filter((h, i) => titles.indexOf(h) !== i));
   const emptySections = sections.filter((s) => REPORT_HEADERS.includes(s.title) && !s.body).map((s) => s.title);
-  const orderOk =
-    titles.length === REPORT_HEADERS.length &&
-    titles.every((title, i) => title === REPORT_HEADERS[i]);
+  const orderOk = titles.length === REPORT_HEADERS.length && titles.every((title, i) => title === REPORT_HEADERS[i]);
 
   const evidenceIds = uniq(text.match(EVENT_RE) ?? []);
   const knownEvidence = new Set(Object.keys(context.evidence ?? {}));
   const unknownEvidenceIds = evidenceIds.filter((id) => !knownEvidence.has(id));
 
   const sourceCitations = uniq([...text.matchAll(SOURCE_RE)].map((m) => m[1].toLowerCase()));
-  const knownSources = new Set([
-    ...KNOWN_SOURCES,
-    ...(context.known_sources ?? []).map((source) => String(source).toLowerCase()),
-  ]);
+  const knownSources = new Set([...KNOWN_SOURCES, ...(context.known_sources ?? []).map((source) => String(source).toLowerCase())]);
   const unknownSourceCitations = sourceCitations.filter((source) => !knownSources.has(source));
-  const caseCitations = uniq((text.match(CASE_RE) ?? []).map((id) => id.toLowerCase()));
-  const knownCases = new Set((context.precedents ?? []).map((id) => String(id).toLowerCase()));
-  const unknownCaseCitations = caseCitations.filter((id) => !knownCases.has(id));
 
-  const summary = sections.find((s) => s.title === 'Resumo executivo')?.body ?? '';
-  const confidence = sections.find((s) => s.title === 'Confianca e lacunas')?.body ?? '';
-  const hasSeverity = /severidade do incidente:\s*\**\s*(critica|alta|media|baixa)/i.test(
-    summary.normalize('NFD').replace(/[\u0300-\u036f]/g, ''),
-  );
+  const summary = fold((sections.find((s) => s.title === 'Resumo executivo')?.body ?? '').replace(/[*_]/g, ''));
+  const confidence = sections.find((s) => s.title === 'Confiança e lacunas')?.body ?? '';
+  const hasSeverity = /severidade do incidente:\s*(critica|alta|media|baixa)/.test(summary);
+  const hasVerdict = VERDICTS.some((v) => summary.includes(`veredito: ${fold(v)}`));
   const hasConfidence = /\b(?:100|\d{1,2})\s*%/.test(confidence);
+  const hypotheses = fold(sections.find((s) => s.title === 'Hipóteses')?.body ?? '');
+  const families = {
+    causa: /causa|falha/.test(hypotheses),
+    invasor: /invasor|ataque|atacante/.test(hypotheses),
+    operacional: /operacional|benign/.test(hypotheses),
+  };
+  const allFamilies = Object.values(families).every(Boolean);
 
   const errors = [];
   if (!text) errors.push('relatorio vazio');
@@ -89,13 +93,14 @@ export function auditReport(markdown, context = {}) {
   if (emptySections.length) errors.push(`${emptySections.length} secao(oes) vazia(s)`);
   if (unknownEvidenceIds.length) errors.push(`${unknownEvidenceIds.length} event_id inexistente(s) no contexto`);
   if (unknownSourceCitations.length) errors.push(`${unknownSourceCitations.length} fonte(s) agregada(s) desconhecida(s)`);
-  if (unknownCaseCitations.length) errors.push(`${unknownCaseCitations.length} caso(s) historico(s) inexistente(s) no contexto`);
 
   const warnings = [];
   if (!evidenceIds.length) warnings.push('nenhum event_id citado');
   if (!sourceCitations.length) warnings.push('nenhuma fonte agregada citada');
   if (!hasSeverity) warnings.push('severidade obrigatoria nao identificada no resumo');
+  if (!hasVerdict) warnings.push('veredito nao identificado no resumo');
   if (!hasConfidence) warnings.push('percentual de confianca nao identificado');
+  if (!allFamilies) warnings.push(`familias de hipotese ausentes: ${Object.entries(families).filter(([, ok]) => !ok).map(([k]) => k).join(', ')}`);
 
   const grade = errors.length ? 'rejeitado' : warnings.length ? 'com_ressalvas' : 'aprovado';
   return {
@@ -105,8 +110,7 @@ export function auditReport(markdown, context = {}) {
     sections: { found: titles.length, required: REPORT_HEADERS.length, order_ok: orderOk, missing: missingHeaders, unexpected: unexpectedHeaders, duplicated: duplicateHeaders, empty: emptySections },
     evidence: { cited: evidenceIds.length, valid: evidenceIds.length - unknownEvidenceIds.length, unknown: unknownEvidenceIds },
     sources: { cited: sourceCitations, unknown: unknownSourceCitations },
-    cases: { cited: caseCitations, unknown: unknownCaseCitations },
-    required_fields: { severity: hasSeverity, confidence: hasConfidence },
+    required_fields: { severity: hasSeverity, verdict: hasVerdict, confidence: hasConfidence, hypotheses: families },
     errors,
     warnings,
   };

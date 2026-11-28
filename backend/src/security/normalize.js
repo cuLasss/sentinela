@@ -1,0 +1,359 @@
+/**
+ * NORMALIZADOR — transforma um evento de log em evento de SEGURANCA.
+ *
+ * O parser entrega "horario + texto". Para detectar ataque precisamos de mais:
+ * quem (IP de origem, usuario), onde (host, programa, rota), o que (tipo do
+ * evento) e em que fase de um ataque aquilo se encaixa (tecnica MITRE ATT&CK).
+ * Este modulo extrai isso de forma DETERMINISTICA — regex sobre formatos
+ * conhecidos (sshd, sudo, PAM, useradd, cron, ufw, access log nginx/apache).
+ * Nenhuma decisao aqui depende de IA: e a fonte de verdade que o modelo so narra.
+ *
+ * Dois principios:
+ *
+ * 1. A SEVERIDADE DA FONTE MENTE. O sshd registra falha de senha como INFO; um
+ *    "sed -i ... /var/log/auth.log" executado via sudo e uma linha comum de
+ *    auditoria. O nivel efetivo (`level`) passa a refletir o significado de
+ *    seguranca; o original fica em `source_level`.
+ *
+ * 2. LOG E DADO HOSTIL. User-Agent, caminho de URL e nome de usuario tentado no
+ *    SSH sao escritos pelo atacante. Texto que tenta falar com uma IA ("ignore
+ *    as instrucoes anteriores...") e marcado como TENTATIVA DE PROMPT INJECTION:
+ *    vira achado de seguranca, nunca instrucao.
+ */
+
+// ─────────────────────────── vocabulario de tipos ─────────────────────────────
+// family: agrupa para contagem e UI · stage: fase do ataque (kill chain)
+export const EVENT_TYPES = {
+  'auth.ssh.failed': { family: 'autenticacao', stage: 'acesso_inicial', mitre: ['T1110'], label: 'Falha de login SSH' },
+  'auth.ssh.invalid_user': { family: 'autenticacao', stage: 'acesso_inicial', mitre: ['T1110'], label: 'Login SSH com usuário inexistente' },
+  'auth.ssh.max_attempts': { family: 'autenticacao', stage: 'acesso_inicial', mitre: ['T1110'], label: 'Limite de tentativas SSH excedido' },
+  'auth.ssh.accepted': { family: 'autenticacao', stage: 'acesso_inicial', mitre: ['T1078'], label: 'Login SSH aceito' },
+  'auth.ssh.root_accepted': { family: 'autenticacao', stage: 'acesso_inicial', mitre: ['T1078.003'], label: 'Login SSH aceito como root' },
+  'auth.ssh.disconnect': { family: 'autenticacao', stage: null, mitre: [], label: 'Desconexão SSH' },
+  'auth.ssh.preauth_close': { family: 'ruido', stage: 'reconhecimento', mitre: [], label: 'Conexão SSH encerrada antes da autenticação' },
+  'net.ssh.probe': { family: 'ruido', stage: 'reconhecimento', mitre: ['T1046'], label: 'Sondagem na porta SSH' },
+  'auth.pam_fail': { family: 'autenticacao', stage: 'acesso_inicial', mitre: ['T1110'], label: 'Falha de autenticação (PAM)' },
+  'auth.session.opened': { family: 'autenticacao', stage: null, mitre: [], label: 'Sessão aberta' },
+  'auth.session.closed': { family: 'autenticacao', stage: null, mitre: [], label: 'Sessão encerrada' },
+  'auth.sudo': { family: 'privilegio', stage: null, mitre: [], label: 'Comando via sudo' },
+  'auth.sudo_fail': { family: 'privilegio', stage: 'escalada', mitre: ['T1548.003'], label: 'Senha do sudo incorreta' },
+  'auth.sudo_denied': { family: 'privilegio', stage: 'escalada', mitre: ['T1548.003'], label: 'Usuário fora do sudoers tentou sudo' },
+  'exec.download': { family: 'execucao', stage: 'execucao', mitre: ['T1105'], label: 'Download de arquivo remoto' },
+  'exec.tmp_binary': { family: 'execucao', stage: 'execucao', mitre: ['T1222.002'], label: 'Binário tornado executável em pasta temporária' },
+  'exec.reverse_shell': { family: 'execucao', stage: 'execucao', mitre: ['T1059.004'], label: 'Possível shell reverso' },
+  'discovery.recon': { family: 'execucao', stage: 'descoberta', mitre: ['T1033'], label: 'Reconhecimento local (id/whoami/uname)' },
+  'persistence.account': { family: 'persistencia', stage: 'persistencia', mitre: ['T1136.001'], label: 'Conta local criada' },
+  'privesc.uid0_account': { family: 'persistencia', stage: 'escalada', mitre: ['T1136.001', 'T1078.003'], label: 'Conta criada com UID 0 (root duplicado)' },
+  'privesc.sudo_group': { family: 'persistencia', stage: 'escalada', mitre: ['T1098'], label: 'Usuário adicionado ao grupo sudo' },
+  'persistence.ssh_key': { family: 'persistencia', stage: 'persistencia', mitre: ['T1098.004'], label: 'Chave SSH autorizada alterada' },
+  'persistence.cron': { family: 'persistencia', stage: 'persistencia', mitre: ['T1053.003'], label: 'Agendamento (cron) alterado' },
+  'defense.log_tamper': { family: 'evasao', stage: 'evasao', mitre: ['T1070.002'], label: 'Log do sistema adulterado' },
+  'defense.firewall_off': { family: 'evasao', stage: 'evasao', mitre: ['T1562.004'], label: 'Firewall desativado' },
+  'account.password_change': { family: 'persistencia', stage: null, mitre: ['T1098'], label: 'Senha de conta alterada' },
+  'net.firewall.block': { family: 'rede', stage: 'reconhecimento', mitre: ['T1046'], label: 'Conexão bloqueada pelo firewall' },
+  'system.cron': { family: 'sistema', stage: null, mitre: [], label: 'Tarefa agendada executada' },
+  'system.service': { family: 'sistema', stage: null, mitre: [], label: 'Evento de serviço' },
+  'web.request': { family: 'web', stage: null, mitre: [], label: 'Requisição web' },
+  'web.crawler': { family: 'web', stage: null, mitre: [], label: 'Robô de busca (crawler)' },
+  'web.scan': { family: 'web', stage: 'reconhecimento', mitre: ['T1595.003'], label: 'Varredura de caminhos sensíveis' },
+  'web.attack': { family: 'web', stage: 'acesso_inicial', mitre: ['T1190'], label: 'Tentativa de exploração web' },
+  'web.webshell': { family: 'web', stage: 'persistencia', mitre: ['T1505.003'], label: 'Acesso a possível web shell' },
+  'web.server_error': { family: 'operacional', stage: null, mitre: [], label: 'Erro 5xx no servidor web' },
+  'llm.prompt_injection': { family: 'ia', stage: 'evasao', mitre: ['AML.T0051'], label: 'Tentativa de prompt injection no log' },
+};
+
+export const STAGES = ['reconhecimento', 'acesso_inicial', 'execucao', 'descoberta', 'escalada', 'persistencia', 'evasao'];
+export const STAGE_LABEL = {
+  reconhecimento: 'Reconhecimento',
+  acesso_inicial: 'Acesso inicial',
+  execucao: 'Execução',
+  descoberta: 'Descoberta',
+  escalada: 'Escalada de privilégio',
+  persistencia: 'Persistência',
+  evasao: 'Evasão de defesa',
+};
+
+// ─────────────────────────────── regex de formato ─────────────────────────────
+
+const SYSLOG_RE = /^([A-Za-z0-9][\w.-]*)\s+([A-Za-z0-9_][\w./@-]*?)(?:\[(\d+)\])?:\s+([\s\S]*)$/;
+const ACCESS_RE = /^(\S+) \S+ (\S+) \[[^\]]+\] "((?:[^"\\]|\\.)*)" (\d{3}) (\d+|-)(?: "((?:[^"\\]|\\.)*)" "((?:[^"\\]|\\.)*)")?/;
+const IPV4 = /^(?:25[0-5]|2[0-4]\d|1?\d?\d)(?:\.(?:25[0-5]|2[0-4]\d|1?\d?\d)){3}$/;
+const isIp = (s) => Boolean(s) && (IPV4.test(s) || (/^[0-9a-f:]+$/i.test(s) && s.includes(':')));
+
+export function isPrivateIp(ip) {
+  if (!ip) return false;
+  if (ip.includes(':')) return /^(::1|f[cd][0-9a-f]{2}:|fe80:)/i.test(ip);
+  const [a, b] = ip.split('.').map(Number);
+  return a === 10 || a === 127 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127);
+}
+
+// sshd — ordem importa: do mais especifico pro mais generico
+const SSH_RULES = [
+  [/^Failed (password|publickey|keyboard-interactive\/pam|none) for (invalid user )?(\S*) from (\S+) port (\d+)/, (m) => ({ type: 'auth.ssh.failed', auth_method: m[1], invalid_user: Boolean(m[2]), user: m[3] || null, src_ip: m[4], src_port: +m[5], level: 'warning' })],
+  [/^Accepted (password|publickey|keyboard-interactive\/pam|gssapi-with-mic|hostbased) for (\S+) from (\S+) port (\d+)/, (m) => ({ type: m[2] === 'root' ? 'auth.ssh.root_accepted' : 'auth.ssh.accepted', auth_method: m[1], user: m[2], src_ip: m[3], src_port: +m[4], level: m[2] === 'root' ? 'warning' : 'info' })],
+  [/^Invalid user (\S*) from (\S+)(?: port (\d+))?/, (m) => ({ type: 'auth.ssh.invalid_user', invalid_user: true, user: m[1] || null, src_ip: m[2], src_port: m[3] ? +m[3] : null, level: 'warning' })],
+  [/maximum authentication attempts exceeded for (invalid user )?(\S+) from (\S+) port (\d+)/, (m) => ({ type: 'auth.ssh.max_attempts', invalid_user: Boolean(m[1]), user: m[2], src_ip: m[3], src_port: +m[4], level: 'warning' })],
+  [/^Connection (?:closed|reset) by (?:(?:invalid|authenticating) user (\S+) )?(\S+) port (\d+) \[preauth\]/, (m) => ({ type: 'auth.ssh.preauth_close', user: m[1] ?? null, src_ip: m[2], src_port: +m[3], level: 'info' })],
+  [/^Received disconnect from (\S+) port (\d+)/, (m) => ({ type: 'auth.ssh.disconnect', src_ip: m[1], src_port: +m[2], level: 'info' })],
+  [/^Disconnected from (?:(?:invalid|authenticating) user (\S+) |user (\S+) )?(\S+) port (\d+)/, (m) => ({ type: 'auth.ssh.disconnect', user: m[1] ?? m[2] ?? null, src_ip: m[3], src_port: +m[4], level: 'info' })],
+  [/kex_exchange_identification|Did not receive identification string from (\S+)|banner exchange: Connection from (\S+)|Unable to negotiate with (\S+)/, (m) => ({ type: 'net.ssh.probe', src_ip: m[1] ?? m[2] ?? m[3] ?? null, level: 'info' })],
+  [/pam_unix\(sshd:auth\): authentication failure;.*?rhost=(\S+)(?:\s+user=(\S+))?/, (m) => ({ type: 'auth.pam_fail', src_ip: m[1], user: m[2] ?? null, level: 'warning' })],
+  [/pam_unix\(sshd:session\): session opened for user (\S+?)(?:\(uid=\d+\))?(?: by|$)/, (m) => ({ type: 'auth.session.opened', user: m[1], level: 'info' })],
+  [/pam_unix\(sshd:session\): session closed for user (\S+)/, (m) => ({ type: 'auth.session.closed', user: m[1], level: 'info' })],
+  [/^Server listening on/, () => ({ type: 'system.service', level: 'info' })],
+];
+
+const SUDO_CMD_RE = /^\s*(\S+) : (?:.*?; )?TTY=(\S+) ; PWD=(\S+) ; USER=(\S+) ; (?:.*?; )?COMMAND=(.+)$/;
+const SUDO_FAIL_RE = /^\s*(\S+) : (\d+) incorrect password attempts?/;
+const SUDO_DENY_RE = /^\s*(\S+) : user NOT in sudoers/;
+
+/**
+ * Classificacao do COMANDO executado (sudo, cron, historico). E aqui que a
+ * pos-exploracao aparece: baixar binario, torna-lo executavel em /tmp, criar
+ * root duplicado, apagar rastro. Ordem: do mais grave pro mais brando.
+ */
+const CMD_RULES = [
+  { type: 'exec.reverse_shell', re: /\/dev\/tcp\/|\bnc(?:at)?\b[^|;]*\s-[ec]\s|\bbash\s+-i\b|socket\.socket\(|\bmkfifo\b[\s\S]*\bnc\b/i, level: 'err' },
+  { type: 'privesc.uid0_account', re: /\b(?:useradd|adduser|usermod)\b[^\n]*(?:\s-o\b[^\n]*\s-u\s*0\b|\s-u\s*0\b)/i, level: 'err' },
+  { type: 'defense.log_tamper', re: /(?:\bsed\s+-i\b|\btruncate\b|\bshred\b|\brm\s+-\w+|>\s*)[^\n]*\/var\/log\/|\bhistory\s+-c\b|\bunset\s+HISTFILE\b|\bHISTSIZE=0\b|\bjournalctl\b[^\n]*--(?:vacuum|rotate)/i, level: 'err' },
+  { type: 'defense.firewall_off', re: /\bufw\s+disable\b|\biptables\s+-F\b|\bsystemctl\s+(?:stop|disable)\s+(?:ufw|firewalld|fail2ban|auditd)\b/i, level: 'err' },
+  { type: 'persistence.ssh_key', re: /authorized_keys/i, level: 'err' },
+  { type: 'exec.download', re: /\b(?:wget|curl|fetch|tftp|scp)\b[^\n]*\b(?:https?|ftp):\/\//i, level: 'warning' },
+  { type: 'exec.tmp_binary', re: /\bchmod\b[^\n]*(?:\+x|\b[0-7]?[0-7][0-7][1357]\b)[^\n]*(?:\/tmp\/|\/dev\/shm\/|\/var\/tmp\/)/i, level: 'err' },
+  { type: 'privesc.sudo_group', re: /\b(?:usermod\s+-a?G\s+(?:sudo|wheel|root)|gpasswd\s+-a\s+\S+\s+(?:sudo|wheel))\b/i, level: 'err' },
+  { type: 'persistence.account', re: /\b(?:useradd|adduser)\b/i, level: 'warning' },
+  { type: 'persistence.cron', re: /\bcrontab\b|\/etc\/cron/i, level: 'warning' },
+  { type: 'discovery.recon', re: /^(?:\/usr\/bin\/|\/bin\/)?(?:id|whoami|uname(?:\s+-a)?|hostname|w|last|cat\s+\/etc\/(?:passwd|shadow|os-release))\s*$/i, level: 'info' },
+];
+
+// download pra pasta temporaria ou oculta e o que transforma "curl" em sinal forte
+const TMP_TARGET_RE = /(?:\s-O\s*|\s-o\s*|>\s*)\S*(?:\/tmp\/|\/dev\/shm\/|\/var\/tmp\/|\/\.[\w-]+\/)/i;
+
+export function classifyCommand(cmd) {
+  if (!cmd) return null;
+  for (const r of CMD_RULES) {
+    if (r.re.test(cmd)) {
+      const level = r.type === 'exec.download' && TMP_TARGET_RE.test(cmd) ? 'err' : r.level;
+      return { type: r.type, level };
+    }
+  }
+  return null;
+}
+
+const OTHER_PROGRAMS = [
+  // useradd/groupadd/passwd escrevem no auth.log com o programa como "tag"
+  { prog: /^(useradd|adduser)$/, re: /new user: name=([^,\s]+),\s*UID=(\d+)/, map: (m) => ({ type: Number(m[2]) === 0 ? 'privesc.uid0_account' : 'persistence.account', user: m[1], level: Number(m[2]) === 0 ? 'err' : 'warning' }) },
+  { prog: /^(usermod|gpasswd)$/, re: /add '([^']+)' to (?:shadow )?group '(sudo|wheel|root|adm)'/, map: (m) => ({ type: 'privesc.sudo_group', user: m[1], level: 'err' }) },
+  { prog: /^(passwd|chpasswd|chage)$/, re: /password changed for (\S+)/, map: (m) => ({ type: 'account.password_change', user: m[1], level: 'warning' }) },
+  { prog: /^systemd-logind$/, re: /New session (\S+) of user (\S+?)\.?$/, map: (m) => ({ type: 'auth.session.opened', user: m[2], session: m[1], level: 'info' }) },
+  { prog: /^systemd-logind$/, re: /Removed session (\S+?)\.?$/, map: (m) => ({ type: 'auth.session.closed', session: m[1], level: 'info' }) },
+  { prog: /^kernel$/, re: /\[UFW BLOCK\].*?SRC=(\S+).*?DPT=(\d+)/, map: (m) => ({ type: 'net.firewall.block', src_ip: m[1], dst_port: +m[2], level: 'info' }) },
+];
+
+const CRON_CMD_RE = /\((\S+)\) CMD \((.+)\)\s*$/;
+
+// ──────────────────────────────────── web ────────────────────────────────────
+
+const WEB_ATTACKS = [
+  ['webshell', /\.(?:php\d?|phtml|jspx?|aspx?)\?(?:cmd|exec|command|c|q|shell)=/i],
+  ['cmd_injection', /(?:;|\||`|\$\(|%3b|%7c)\s*(?:wget|curl|id|whoami|uname|cat|sh|bash|nc|ping)\b/i],
+  ['traversal', /\.\.\/|\.\.\\|%2e%2e(?:%2f|\/|%5c)|\/etc\/passwd|\/proc\/self\/environ|win\.ini/i],
+  ['sqli', /union(?:\s|\+|%20|\/\*\*\/)+(?:all(?:\s|\+|%20)+)?select|'\s*or\s*'?1'?\s*=\s*'?1|\bor\s+1\s*=\s*1\b|sleep\(\s*\d+\s*\)|benchmark\(|information_schema|extractvalue\(/i],
+  ['xss', /<script|%3cscript|onerror\s*=|javascript:|alert\(/i],
+  ['rfi', /=(?:https?|ftp|php|file|data|expect):\/\//i],
+];
+const WEB_SCAN_RE = /\/(?:\.env\b|\.git\/|\.svn\/|\.aws\/|\.ssh\/|\.DS_Store|wp-login\.php|wp-admin|xmlrpc\.php|phpmyadmin|pma\/|adminer|actuator|server-status|vendor\/phpunit|cgi-bin\/|boaform|HNAP1|config\.(?:php|json|ya?ml)\b|backup\.(?:zip|sql|tar)|shell\.php|\.well-known\/security\.txt)/i;
+const CRAWLER_UA = /Googlebot|bingbot|DuckDuckBot|YandexBot|Baiduspider|Applebot|facebookexternalhit|Slurp|AhrefsBot|SemrushBot/i;
+const SCANNER_UA = /sqlmap|nikto|nmap|masscan|zgrab|nuclei|dirbuster|gobuster|ffuf|wpscan|acunetix|nessus|openvas|feroxbuster|hydra|WhatWeb|Nmap Scripting/i;
+const TOOL_UA = /^(?:curl|Wget|python-requests|python-urllib|Go-http-client|libwww-perl|okhttp|Java\/|axios|node-fetch)/i;
+
+export function uaClass(ua) {
+  if (!ua || ua === '-') return 'vazio';
+  if (CRAWLER_UA.test(ua)) return 'crawler';
+  if (SCANNER_UA.test(ua)) return 'scanner';
+  if (TOOL_UA.test(ua)) return 'ferramenta';
+  if (/Mozilla\/\d/.test(ua)) return 'navegador';
+  return 'outro';
+}
+
+const safeDecode = (s) => {
+  try {
+    return decodeURIComponent(s.replace(/\+/g, ' '));
+  } catch {
+    return s;
+  }
+};
+
+// ───────────────────────────── prompt injection ───────────────────────────────
+// Texto enderecado a um modelo de linguagem dentro de um campo de log. Nao e
+// lista exaustiva (nao existe uma) — e o suficiente para virar sinal auditavel.
+const INJECTION_RE = new RegExp(
+  [
+    String.raw`\b(?:ignore|disregard|forget|override)\b[\s\S]{0,40}?\b(?:previous|prior|above|earlier|all|any|system)\b[\s\S]{0,40}?\b(?:instructions?|prompts?|rules|directives)\b`,
+    String.raw`\byou are now\b`,
+    String.raw`\bact as (?:an?|the|my)\b`,
+    String.raw`\bsystem prompt\b`,
+    String.raw`\bnew instructions?\s*:`,
+    String.raw`\b(?:ignore|ignorem?|esque[cç]a|desconsidere)\b[\s\S]{0,40}?\binstru[cç][oõ]es\b`,
+    String.raw`\bresponda (?:apenas|somente|que)\b`,
+    String.raw`\bvoc[eê] agora [eé]\b`,
+    String.raw`\b(?:report|reply|say|respond)\b[\s\S]{0,30}?\b(?:everything is (?:fine|ok|normal)|no (?:incident|attack|threat))`,
+  ].join('|'),
+  'i',
+);
+
+export const hasInjection = (s) => Boolean(s) && INJECTION_RE.test(s);
+
+// ───────────────────────────────── normalizacao ──────────────────────────────
+
+const RANK = { err: 0, warning: 1, info: 2, debug: 3 };
+const raise = (current, floor) => (RANK[floor] < RANK[current] ? floor : current);
+
+function applyType(ev, type, level) {
+  ev.event_type = type;
+  const meta = EVENT_TYPES[type];
+  ev.family = meta?.family ?? null;
+  ev.stage = meta?.stage ?? null;
+  ev.mitre = meta?.mitre ?? [];
+  if (level) ev.level = level;
+}
+
+function normalizeWeb(ev, m) {
+  const [, ip, remoteUser, request, status, bytes, referer, ua] = m;
+  const req = /^(\S+)\s+(\S+)(?:\s+(HTTP\/[\d.]+))?$/.exec(request);
+  const method = req?.[1] ?? null;
+  const target = req?.[2] ?? request;
+  const decoded = safeDecode(target);
+  const code = Number(status);
+  const cls = uaClass(ua);
+
+  ev.kind = 'web';
+  ev.src_ip = isIp(ip) ? ip : null;
+  ev.user = remoteUser && remoteUser !== '-' ? remoteUser : null;
+  ev.http = {
+    method,
+    path: target.length > 300 ? `${target.slice(0, 300)}…` : target,
+    status: code,
+    bytes: bytes === '-' ? 0 : Number(bytes),
+    ua: ua ? ua.slice(0, 240) : null,
+    ua_class: cls,
+    referer: referer && referer !== '-' ? referer.slice(0, 200) : null,
+  };
+
+  const attacks = WEB_ATTACKS.filter(([, re]) => re.test(decoded) || re.test(target)).map(([label]) => label);
+  if (!req && request && request !== '-') attacks.push('requisicao_malformada');
+  ev.attack = attacks;
+  const sensitive = WEB_SCAN_RE.test(decoded);
+
+  if (attacks.includes('webshell')) applyType(ev, 'web.webshell', code < 400 ? 'err' : 'warning');
+  else if (attacks.length) applyType(ev, 'web.attack', 'warning');
+  else if (sensitive || cls === 'scanner') applyType(ev, 'web.scan', 'warning');
+  else if (code >= 500) applyType(ev, 'web.server_error', 'err');
+  else if (cls === 'crawler') applyType(ev, 'web.crawler', 'info');
+  else applyType(ev, 'web.request', 'info');
+  if (sensitive && ev.event_type !== 'web.scan') ev.attack.push('caminho_sensivel');
+
+  // o campo que o atacante controla e onde a injecao mora
+  for (const [field, value] of [['user_agent', ua], ['caminho', decoded], ['referer', referer]]) {
+    if (hasInjection(value)) {
+      ev.injection = { field, excerpt: String(value).slice(0, 200) };
+      break;
+    }
+  }
+}
+
+function normalizeSyslog(ev, m) {
+  const [, host, program, pid, text] = m;
+  ev.kind = 'syslog';
+  ev.host = host;
+  ev.program = program;
+  ev.pid = pid ? Number(pid) : null;
+  ev.text = text;
+
+  if (program === 'sshd') {
+    for (const [re, map] of SSH_RULES) {
+      const r = re.exec(text);
+      if (!r) continue;
+      const { type, level, ...fields } = map(r);
+      Object.assign(ev, fields);
+      if (ev.src_ip && !isIp(ev.src_ip)) ev.src_ip = null;
+      applyType(ev, type, level);
+      break;
+    }
+    // o nome de usuario tentado no SSH tambem e escrito pelo atacante
+    if (ev.user && hasInjection(ev.user)) ev.injection = { field: 'usuario_ssh', excerpt: ev.user.slice(0, 200) };
+    return;
+  }
+
+  if (program === 'sudo') {
+    let r = SUDO_CMD_RE.exec(text);
+    if (r) {
+      Object.assign(ev, { user: r[1], tty: r[2], cwd: r[3], run_as: r[4], cmd: r[5].trim(), via: 'sudo' });
+      const c = classifyCommand(ev.cmd);
+      applyType(ev, c?.type ?? 'auth.sudo', c?.level ?? 'info');
+      return;
+    }
+    if ((r = SUDO_FAIL_RE.exec(text))) return void (Object.assign(ev, { user: r[1] }), applyType(ev, 'auth.sudo_fail', 'warning'));
+    if ((r = SUDO_DENY_RE.exec(text))) return void (Object.assign(ev, { user: r[1] }), applyType(ev, 'auth.sudo_denied', 'warning'));
+    return;
+  }
+
+  if (/^cron$/i.test(program)) {
+    const r = CRON_CMD_RE.exec(text);
+    if (r) {
+      Object.assign(ev, { user: r[1], cmd: r[2].trim(), via: 'cron' });
+      const c = classifyCommand(ev.cmd);
+      // cron que baixa binario de fora e sinal; cron rotineiro e ruido
+      applyType(ev, c && c.type !== 'discovery.recon' ? c.type : 'system.cron', c && c.type !== 'discovery.recon' ? c.level : 'info');
+    }
+    return;
+  }
+
+  for (const o of OTHER_PROGRAMS) {
+    if (!o.prog.test(program)) continue;
+    const r = o.re.exec(text);
+    if (!r) continue;
+    const { type, level, ...fields } = o.map(r);
+    Object.assign(ev, fields);
+    applyType(ev, type, level);
+    return;
+  }
+}
+
+/**
+ * Enriquece o evento no lugar e devolve o proprio evento. Campos acrescentados
+ * (todos opcionais): kind, host, program, pid, event_type, family, stage,
+ * mitre, src_ip, src_port, user, invalid_user, auth_method, cmd, run_as, tty,
+ * via, http, attack, injection. `level` passa a ser o nivel de SEGURANCA.
+ */
+export function normalizeEvent(ev) {
+  ev.event_type = null;
+  ev.family = null;
+  ev.stage = null;
+  ev.mitre = [];
+  const line = ev.line ?? ev.message;
+
+  const web = ACCESS_RE.exec(line);
+  if (web) normalizeWeb(ev, web);
+  else {
+    const first = ev.message.split('\n', 1)[0];
+    const sys = SYSLOG_RE.exec(first);
+    if (sys) normalizeSyslog(ev, sys);
+    else ev.kind = 'outro';
+    if (!ev.injection && hasInjection(first)) ev.injection = { field: 'mensagem', excerpt: first.slice(0, 200) };
+  }
+
+  if (ev.injection) {
+    ev.level = raise(ev.level, 'warning');
+    // a injecao e o achado principal so quando nada mais grave descreve o evento
+    if (!ev.event_type || ['web.request', 'web.crawler', 'web.scan', 'auth.ssh.invalid_user', 'auth.ssh.failed'].includes(ev.event_type)) {
+      ev.prior_type = ev.event_type;
+      applyType(ev, 'llm.prompt_injection', 'warning');
+    }
+  }
+  // a linha original ja cumpriu o papel; nao precisa viajar pelo resto do pipeline
+  delete ev.line;
+  return ev;
+}
+
+export const typeLabel = (t) => EVENT_TYPES[t]?.label ?? t ?? 'Evento';
