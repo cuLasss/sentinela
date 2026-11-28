@@ -1,0 +1,5 @@
+# Fim de linha LF no repositorio inteiro (Windows converte para CRLF e polui os diffs)
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.pdf binary
