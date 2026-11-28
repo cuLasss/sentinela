@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { memo, useMemo, useState } from 'react';
 import { n, when, hms, dm, span, bytes, stageSeverity, ROLE } from '../lib/format.js';
 import { Empty, Ev, EvList, Icon, Mitre, Sev, Stage } from './ui.jsx';
 import Containment from './Containment.jsx';
@@ -225,9 +225,10 @@ function GroupItem({ it, ov, onEvidence }) {
   );
 }
 
-export function CaseCard({ c, ov, onEvidence }) {
+// memo: no laboratorio o caso so redesenha quando a HISTORIA muda, nao a cada tick
+export const CaseCard = memo(function CaseCard({ c, ov, onEvidence }) {
   const items = useMemo(() => buildCaseTimeline(ov, c), [ov, c]);
-  const alerts = c.alerts.map((id) => ov.alerts.find((a) => a.id === id)).filter(Boolean);
+  const alerts = useMemo(() => c.alerts.map((id) => ov.alerts.find((a) => a.id === id)).filter(Boolean), [c, ov.alerts]);
   const [why, setWhy] = useState(false);
   return (
     <article className="card" aria-labelledby={`caso-${c.id}`}>
@@ -313,7 +314,7 @@ export function CaseCard({ c, ov, onEvidence }) {
       </ol>
     </article>
   );
-}
+});
 
 export default function CaseView({ overview: ov, onEvidence, onTab }) {
   const b = ov.bursts?.[0];

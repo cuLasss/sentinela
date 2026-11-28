@@ -62,8 +62,9 @@ export default function VigiaCard({ onOpen, notify }) {
           </p>
         </div>
         <div className="row">
-          <button type="button" className="btn btn-primary" onClick={() => onOpen(v.analise_id)}>
-            <Icon name="eye" /> Abrir o painel ao vivo
+          {/* lendo o historico ainda nao ha foto: o painel abriria vazio */}
+          <button type="button" className="btn btn-primary" onClick={() => onOpen(v.analise_id)} disabled={!v.ao_vivo} title={v.ao_vivo ? undefined : 'Disponível assim que o histórico terminar de ser lido'}>
+            {v.ao_vivo ? <Icon name="eye" /> : <Spinner label="Lendo o histórico" />} Abrir o painel ao vivo
           </button>
           <button type="button" className="btn" onClick={test} disabled={testing || !v.canais.length} title={v.canais.length ? 'Manda um aviso de teste para os canais configurados' : 'Nenhum canal configurado'}>
             {testing ? <Spinner label="Enviando" /> : <Icon name="send" />} Aviso de teste

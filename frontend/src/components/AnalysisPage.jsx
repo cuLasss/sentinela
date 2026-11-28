@@ -95,10 +95,13 @@ export default function AnalysisPage({ id, config, onHome, notify, onTitle }) {
   const [a, setA] = useState(null);
   const [ov, setOv] = useState(null);
   const [err, setErr] = useState(null);
+  const [retrying, setRetrying] = useState(false);
 
   useEffect(() => {
     let stop = false;
     let timer;
+    let failures = 0;
+    let shown = false; // ja ha uma foto na tela: erro passageiro nao a apaga
     const tick = async () => {
       try {
         const cur = await api.getAnalysis(id);
@@ -109,14 +112,24 @@ export default function AnalysisPage({ id, config, onHome, notify, onTitle }) {
           const o = await api.getOverview(id);
           if (stop) return;
           setOv(o);
+          shown = true;
+          failures = 0;
+          setRetrying(false);
           // ao vivo (modo vigia, laboratorio em andamento): a foto se renova sozinha
           if (cur.status === 'live') timer = setTimeout(tick, 5_000);
           return;
         }
         if (cur.status === 'error') return setErr({ kind: 'falha', message: cur.error ?? 'A análise falhou' });
+        failures = 0;
         timer = setTimeout(tick, ACTIVE.has(cur.status) ? 350 : 1000);
       } catch (e) {
-        if (!stop) setErr({ kind: 'perdida', message: e.message });
+        if (stop) return;
+        failures += 1;
+        // so "nao encontrada" (404) e perda de verdade; rede caindo ou servidor
+        // reiniciando e passageiro: mantem o que esta na tela e tenta de novo, cada vez mais devagar
+        if (e.status === 404 || (!shown && failures > 3)) return setErr({ kind: 'perdida', message: e.message });
+        setRetrying(true);
+        timer = setTimeout(tick, Math.min(60_000, 2_000 * 2 ** (failures - 1)));
       }
     };
     tick();
@@ -160,7 +173,9 @@ export default function AnalysisPage({ id, config, onHome, notify, onTitle }) {
       {a?.status === 'live' && (
         <div className="container live-strip" role="status">
           <span className="live-dot" aria-hidden="true" /> <b>Ao vivo</b>
-          <span className="muted small">{a.origin === 'vigia' ? 'o Sentinela está seguindo os logs deste servidor; a página se atualiza sozinha.' : 'a simulação ainda está rodando; a página se atualiza sozinha.'}</span>
+          <span className="muted small">
+            {retrying ? 'sem resposta do servidor agora — mostrando a última foto e tentando de novo…' : a.origin === 'vigia' ? 'o Sentinela está seguindo os logs deste servidor; a página se atualiza sozinha.' : 'a simulação ainda está rodando; a página se atualiza sozinha.'}
+          </span>
         </div>
       )}
       <Workspace analysis={a} overview={ov} config={config} notify={notify} onAnalysis={setA} />

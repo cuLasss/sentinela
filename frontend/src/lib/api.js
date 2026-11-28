@@ -20,9 +20,10 @@ async function req(path, { method = 'GET', body } = {}) {
   try {
     data = await res.json();
   } catch {
-    throw new Error(`Resposta inesperada do servidor (HTTP ${res.status}).`);
+    throw Object.assign(new Error(`Resposta inesperada do servidor (HTTP ${res.status}).`), { status: res.status });
   }
-  if (!data?.ok) throw new Error(data?.error ?? `Erro HTTP ${res.status}`);
+  // o status acompanha o erro: 404 e "nao existe mais", 5xx e rede sao passageiros
+  if (!data?.ok) throw Object.assign(new Error(data?.error ?? `Erro HTTP ${res.status}`), { status: res.status });
   return data;
 }
 
@@ -43,6 +44,9 @@ export const reportUrl = (id, ext) => `${BASE}/api/analysis/${id}/report.${ext}`
 // laboratorio ao vivo
 export const startLab = (scenario) => req('/api/lab', { method: 'POST', body: { scenario } }).then((d) => d.lab);
 export const labControl = (id, body) => req(`/api/lab/${id}/controle`, { method: 'POST', body }).then((d) => d.lab);
+/** Libera a maquina ao sair da tela; `keepalive` deixa o pedido sair mesmo com a aba fechando. */
+export const endLab = (id) =>
+  fetch(`${BASE}/api/lab/${id}/controle`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ acao: 'encerrar' }), keepalive: true }).catch(() => {});
 export const labStreamUrl = (id) => `${BASE}/api/lab/${id}/stream`;
 export const labPhone = (id) => req(`/api/lab/${id}/celular`, { method: 'POST' }).then((d) => d.celular);
 

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import qrcode from 'qrcode-generator';
 import * as api from '../lib/api.js';
 import { n, hms, dm, STAGES, VERDICT } from '../lib/format.js';
@@ -27,6 +27,13 @@ const SPEED_OPTIONS = [
 ];
 const MAX_LINES = 160;
 const SOURCE = (f) => String(f ?? '').replace(/\.log$/, '');
+// por que a simulacao parou antes do fim
+const STOPPED = {
+  tempo: 'Encerrado pelo limite de 10 minutos da demonstração',
+  abandonado: 'Interrompido: a tela ficou mais de 90 s sem conexão com o laboratório',
+  erro: 'Interrompido por um erro no servidor do laboratório',
+  encerrado: 'Encerrado',
+};
 
 function speedText(lab) {
   if (!lab) return '';
@@ -62,7 +69,7 @@ function Terminal({ lines }) {
       {lines.map((l) => (
         <li key={l.n} className={`k-${l.k}`}>
           <time>{hms(l.t)}</time>
-          <span className="src">{SOURCE(l.f)}</span>
+          <span className="term-src">{SOURCE(l.f)}</span>
           <span className="txt" title={l.x}>
             {l.x}
           </span>
@@ -86,65 +93,73 @@ function ChainBar({ stages }) {
   );
 }
 
-function Notification({ msg, fresh, onEvidence }) {
+const Notification = memo(function Notification({ msg, fresh, onEvidence }) {
   const [open, setOpen] = useState(false);
   const tone = msg.kind === 'avancou' ? 'warn' : msg.kind === 'caso' && msg.title.startsWith('👀') ? 'info' : 'crit';
+  const more = `notif-${msg.id}-mais`;
   return (
     <li className={`notif tone-${tone}${fresh ? ' fresh' : ''}`}>
-      <button type="button" className="notif-main" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+      <div className="notif-main">
         <span className="notif-app">
           <Mark size={16} /> SENTINELA <time>{msg.ts_log ? hms(msg.ts_log).slice(0, 5) : 'agora'}</time>
         </span>
-        <strong className="notif-title">{msg.title}</strong>
-        <span className={`notif-body${open ? ' open' : ''}`}>{msg.body}</span>
-        <span className="notif-do">Faça agora:</span>
-        <ol className="notif-actions">
-          {(open ? msg.actions : msg.actions.slice(0, 2)).map((a) => (
-            <li key={a}>{a}</li>
-          ))}
-        </ol>
-      </button>
+        {/* so o titulo e botao: lista dentro de botao nao e lida direito por leitor de tela */}
+        <button type="button" className="notif-title" aria-expanded={open} aria-controls={more} onClick={() => setOpen((v) => !v)}>
+          {msg.title}
+        </button>
+        {/* clicar no corpo tambem abre (atalho de mouse; o teclado usa o titulo) */}
+        <div id={more} className="notif-more" onClick={() => setOpen((v) => !v)}>
+          <span className={`notif-body${open ? ' open' : ''}`}>{msg.body}</span>
+          <span className="notif-do">Faça agora:</span>
+          <ol className="notif-actions">
+            {(open ? msg.actions : msg.actions.slice(0, 2)).map((a) => (
+              <li key={a}>{a}</li>
+            ))}
+          </ol>
+        </div>
+      </div>
       <span className="notif-foot">
         {msg.latency_ms !== null && msg.latency_ms !== undefined ? <span>↳ {n(msg.latency_ms)} ms depois da linha chegar</span> : <span>prova:</span>}
-        {msg.evidence.slice(0, 2).map((id) => (
+        {(msg.proof?.length ? msg.proof.map((p) => p.id) : msg.evidence).slice(0, 2).map((id) => (
           <Ev key={id} id={id} onOpen={onEvidence} />
         ))}
       </span>
     </li>
   );
-}
+});
 
-function Phone({ notices, lab, alerts, onEvidence }) {
+/** O relogio do servidor (minuto) chega como texto: o celular so redesenha quando o minuto muda. */
+const Phone = memo(function Phone({ notices, clock, alerts, onEvidence }) {
   const latest = notices.at(-1)?.id;
   return (
     <section className="phone" aria-label="Celular do dono do servidor (simulação)">
       <div className="phone-screen">
         <div className="phone-bar" aria-hidden="true">
-          <span>{lab?.clock ? hms(lab.clock).slice(0, 5) : '--:--'}</span>
+          <span>{clock ? hms(clock).slice(0, 5) : '--:--'}</span>
           <span className="phone-notch" />
           <span>●●● 4G</span>
         </div>
         <div className="phone-lock" aria-hidden="true">
-          <b>{lab?.clock ? hms(lab.clock).slice(0, 5) : '--:--'}</b>
-          <span>{lab?.clock ? `${dm(lab.clock)} · horário do servidor (UTC)` : 'esperando o servidor'}</span>
+          <b>{clock ? hms(clock).slice(0, 5) : '--:--'}</b>
+          <span>{clock ? `${dm(clock)} · horário do servidor (UTC)` : 'esperando o servidor'}</span>
         </div>
-        {notices.length === 0 ? (
+        {notices.length === 0 && (
           <p className="phone-empty">
             Nenhum aviso ainda.
             <br />
             {alerts ? `${n(alerts)} alerta(s) de ruído até agora — nenhum vira aviso.` : 'O Sentinela avisa quando a história muda, não a cada linha.'}
           </p>
-        ) : (
-          <ol className="notifs" aria-live="polite" aria-relevant="additions">
-            {[...notices].reverse().map((m) => (
-              <Notification key={m.id} msg={m} fresh={m.id === latest} onEvidence={onEvidence} />
-            ))}
-          </ol>
         )}
+        {/* a regiao viva existe desde o comeco: o leitor de tela anuncia o PRIMEIRO aviso tambem */}
+        <ol className="notifs" aria-live="polite" aria-relevant="additions" aria-label="Avisos recebidos">
+          {[...notices].reverse().map((m) => (
+            <Notification key={m.id} msg={m} fresh={m.id === latest} onEvidence={onEvidence} />
+          ))}
+        </ol>
       </div>
     </section>
   );
-}
+});
 
 /** QR code em SVG puro (sem HTML injetado): um quadradinho por modulo escuro. */
 function QrCode({ text, size = 156 }) {
@@ -207,7 +222,7 @@ function PhoneLink({ labId, notify }) {
   );
 }
 
-function Diary({ notes }) {
+const Diary = memo(function Diary({ notes }) {
   if (!notes.length) return null;
   return (
     <section className="card card-pad diary" aria-labelledby="diario-t">
@@ -229,7 +244,7 @@ function Diary({ notes }) {
       </ul>
     </section>
   );
-}
+});
 
 export default function LabView({ onOpen, notify }) {
   const [scenario, setScenario] = useState(SCENARIOS[0].id);
@@ -243,10 +258,14 @@ export default function LabView({ onOpen, notify }) {
   const [error, setError] = useState(null);
   const [evidence, setEvidence] = useState(null);
   const labId = lab?.id;
+  const titleRef = useRef(null);
+  // o encerramento do laboratorio anterior sai antes do pedido do proximo (cota de 2 por visitante)
+  const stopping = useRef(Promise.resolve());
 
   useEffect(() => {
     let es = null;
     let closed = false;
+    let started = null; // id do laboratorio desta rodada, quando o servidor responder
     setLab(null);
     setLines([]);
     setView(null);
@@ -255,63 +274,92 @@ export default function LabView({ onOpen, notify }) {
     setCounters(null);
     setError(null);
     const append = (more) => more?.length && setLines((cur) => [...cur, ...more].slice(-MAX_LINES));
-    api
-      .startLab(scenario)
-      .then((l) => {
-        if (closed) return;
-        setLab(l);
-        es = new EventSource(api.labStreamUrl(l.id));
-        es.onmessage = (e) => {
-          const m = JSON.parse(e.data);
-          if (m.lab) setLab(m.lab);
-          if (m.contadores) setCounters(m.contadores);
-          if (m.type === 'estado') {
-            setLines((m.linhas ?? []).slice(-MAX_LINES));
-            setView(m.view ?? null);
-            setNotices(m.avisos ?? []);
-            setNotes(m.notas ?? []);
-          } else if (m.type === 'tick') append(m.linhas);
-          else if (m.type === 'caso') setView(m.view);
-          else if (m.type === 'aviso') setNotices((cur) => [...cur, m.aviso]);
-          else if (m.type === 'nota')
-            setNotes((cur) => {
-              // nota com o mesmo id e a mesma nota que mudou (o ruido que entrou no caso)
-              const i = cur.findIndex((x) => x.id && x.id === m.nota.id);
-              if (i < 0) return [...cur, m.nota].slice(-40);
-              const copy = [...cur];
-              copy[i] = m.nota;
-              return copy;
-            });
-          else if (m.type === 'fim') {
-            append(m.linhas);
-            es.close();
-          }
-        };
-        es.onerror = () => {
-          // o navegador reconecta sozinho; fechado de vez = o laboratorio acabou
-          if (es.readyState === EventSource.CLOSED && !closed) setError('A conexão com o laboratório caiu. Recarregue para assistir de novo.');
-        };
-      })
-      .catch((err) => !closed && setError(err.message));
+    // sair da tela (ou trocar de cenario) libera a maquina na hora; terminado, o
+    // servidor mantem a analise (o relatorio daquele laboratorio continua abrindo)
+    const release = () => {
+      if (started) stopping.current = api.endLab(started);
+    };
+    window.addEventListener('pagehide', release);
+    // adiado um instante: no modo estrito do React o efeito monta, desmonta e monta
+    // de novo — sem isso, cada visita abriria dois laboratorios
+    const timer = setTimeout(async () => {
+      await stopping.current;
+      if (closed) return;
+      let l;
+      try {
+        l = await api.startLab(scenario);
+      } catch (err) {
+        if (!closed) setError(err.message);
+        return;
+      }
+      started = l.id;
+      if (closed) return release();
+      setLab(l);
+      es = new EventSource(api.labStreamUrl(l.id));
+      es.onmessage = (e) => {
+        const m = JSON.parse(e.data);
+        if (m.lab) setLab(m.lab);
+        if (m.contadores) setCounters(m.contadores);
+        if (m.type === 'estado') {
+          setLines((m.linhas ?? []).slice(-MAX_LINES));
+          setView(m.view ?? null);
+          setNotices(m.avisos ?? []);
+          setNotes(m.notas ?? []);
+        } else if (m.type === 'tick') append(m.linhas);
+        else if (m.type === 'caso') setView(m.view);
+        else if (m.type === 'aviso') setNotices((cur) => [...cur, m.aviso]);
+        else if (m.type === 'nota')
+          setNotes((cur) => {
+            // nota com o mesmo id e a mesma nota que mudou (o ruido que entrou no caso)
+            const i = cur.findIndex((x) => x.id && x.id === m.nota.id);
+            if (i < 0) return [...cur, m.nota].slice(-40);
+            const copy = [...cur];
+            copy[i] = m.nota;
+            return copy;
+          });
+        else if (m.type === 'fim') append(m.linhas);
+        // terminado (inclusive para quem reconectou depois do fim): sem reconexao automatica
+        if (m.lab?.state === 'fim') es.close();
+      };
+      es.onerror = () => {
+        // o navegador reconecta sozinho; fechado de vez = o laboratorio acabou
+        if (es.readyState === EventSource.CLOSED && !closed) setError('A conexão com o laboratório caiu. Recarregue para assistir de novo.');
+      };
+    }, 0);
     return () => {
       closed = true;
+      clearTimeout(timer);
+      window.removeEventListener('pagehide', release);
       es?.close();
+      release();
     };
   }, [scenario, run]);
 
+  // o estado novo chega pelo proprio fluxo (evento "controle"): a resposta do POST
+  // poderia ser mais velha que o ultimo tick e fazer a tela voltar no tempo
   const control = useCallback(
     (body) => {
       if (!labId) return;
-      api.labControl(labId, body).then(setLab).catch(notify);
+      api.labControl(labId, body).catch(notify);
     },
     [labId, notify],
   );
+  const again = useCallback(() => {
+    setRun((r) => r + 1);
+    // o botao clicado some com a rodada nova: o foco vai para o titulo, nao para o nada
+    requestAnimationFrame(() => titleRef.current?.focus());
+  }, []);
 
   const c = view?.cases?.[0] ?? null;
   const verdict = view ? VERDICT[view.assessment.verdict] : null;
   const ended = lab?.state === 'fim';
   const caseAlerts = c ? c.alerts.length : 0;
   const noise = counters ? Math.max(0, counters.alertas - caseAlerts) : 0;
+  const stopped = ended && lab.reason !== 'concluido' ? STOPPED[lab.reason] ?? 'Interrompido' : null;
+  // o celular so precisa do minuto do relogio: menos redesenho a cada tick
+  const phoneClock = lab?.clock ? lab.clock.slice(0, 16) : null;
+  const nCases = view?.cases?.length ?? 0;
+  const summary = `${n(counters?.alertas ?? 0)} alertas da Guarda viraram ${nCases} caso${nCases === 1 ? '' : 's'} e ${notices.length} aviso${notices.length === 1 ? '' : 's'} no celular`;
 
   return (
     <div className="container page lab-page">
@@ -320,14 +368,16 @@ export default function LabView({ onOpen, notify }) {
           <span className="eyebrow">
             <span className="live-dot" aria-hidden="true" /> Laboratório ao vivo
           </span>
-          <h1 id="lab-title">Veja o Sentinela pegar uma invasão enquanto ela acontece.</h1>
+          <h1 id="lab-title" ref={titleRef} tabIndex={-1}>
+            Veja o Sentinela pegar uma invasão enquanto ela acontece.
+          </h1>
           <p className="lead">
             Os logs sintéticos de dois dias de um servidor chegam no ritmo de um relógio acelerado, e o Sentinela processa cada linha na hora — o mesmo motor que analisa os seus arquivos. Quando ele percebe algo, o relógio entra em câmera lenta sozinho. Nada é pré-calculado.
           </p>
         </div>
-        <div className="lab-pick" role="radiogroup" aria-label="Cenário">
+        <div className="lab-pick" role="group" aria-label="Cenário">
           {SCENARIOS.map((s) => (
-            <button key={s.id} type="button" role="radio" aria-checked={scenario === s.id} className={`lab-option${scenario === s.id ? ' on' : ''}`} onClick={() => (scenario === s.id ? setRun((r) => r + 1) : setScenario(s.id))}>
+            <button key={s.id} type="button" aria-pressed={scenario === s.id} className={`lab-option${scenario === s.id ? ' on' : ''}`} onClick={() => scenario !== s.id && setScenario(s.id)}>
               <b>{s.title}</b>
               <span className="small">{s.text}</span>
             </button>
@@ -348,7 +398,7 @@ export default function LabView({ onOpen, notify }) {
         </div>
         <div className="lab-buttons">
           {ended ? (
-            <button type="button" className="btn" onClick={() => setRun((r) => r + 1)}>
+            <button type="button" className="btn" onClick={again}>
               <Icon name="play" /> Rodar de novo
             </button>
           ) : lab?.state === 'pausado' ? (
@@ -380,7 +430,7 @@ export default function LabView({ onOpen, notify }) {
         <div className="notice sev-alta" role="alert" style={{ '--c': 'var(--high)', '--cs': 'var(--high-soft)' }}>
           <Icon name="alert" />
           <span style={{ flex: 1 }}>{error}</span>
-          <button type="button" className="btn btn-sm" onClick={() => setRun((r) => r + 1)}>
+          <button type="button" className="btn btn-sm" onClick={again}>
             Tentar de novo
           </button>
         </div>
@@ -458,25 +508,28 @@ export default function LabView({ onOpen, notify }) {
             <span className="muted small">Telegram, ntfy, Discord ou Slack</span>
           </div>
           <PhoneLink key={labId} labId={labId} notify={notify} />
-          <Phone notices={notices} lab={lab} alerts={noise} onEvidence={setEvidence} />
+          <Phone notices={notices} clock={phoneClock} alerts={noise} onEvidence={setEvidence} />
         </aside>
       </div>
 
+      {/* anuncio do fim para leitor de tela: a regiao existe antes de o texto chegar */}
+      <p className="sr-only" role="status">
+        {ended ? (stopped ? `${stopped}.` : `Simulação concluída: ${summary}.`) : ''}
+      </p>
+
       {ended && (
-        <section className="card card-pad lab-end" aria-live="polite">
+        <section className="card card-pad lab-end">
           <div>
-            <h2 className="card-title">
-              {lab.reason === 'tempo' ? `Encerrado pelo limite de 10 minutos da demonstração: ${n(lab.lines)} linhas processadas` : `Pronto: ${n(lab.lines)} linhas em ${Math.round(lab.elapsed_ms / 1000)} s`}
-            </h2>
+            <h2 className="card-title">{stopped ? `${stopped}: ${n(lab.lines)} linhas processadas` : `Pronto: ${n(lab.lines)} linhas em ${Math.round(lab.elapsed_ms / 1000)} s`}</h2>
             <p className="muted">
-              {n(counters?.alertas ?? 0)} alertas da Guarda viraram {view?.cases?.length ?? 0} caso e {notices.length} avisos no celular — o resto ficou na triagem, explicado no diário. O laboratório agora é uma análise completa: relatório auditado, evidência clicável e perguntas.
+              {summary} — o resto ficou na triagem, explicado no diário. O laboratório agora é uma análise completa: relatório auditado, evidência clicável e perguntas.
             </p>
           </div>
           <div className="row">
             <button type="button" className="btn btn-primary" onClick={() => onOpen(lab.id)}>
               <Icon name="file" /> Abrir o caso e gerar o relatório
             </button>
-            <button type="button" className="btn" onClick={() => setRun((r) => r + 1)}>
+            <button type="button" className="btn" onClick={again}>
               <Icon name="play" /> Rodar de novo
             </button>
           </div>

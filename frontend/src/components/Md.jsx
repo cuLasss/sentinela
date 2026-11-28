@@ -9,7 +9,7 @@
 import { Ev } from './ui.jsx';
 import { slug } from '../lib/format.js';
 
-const TOKEN = /(ev_\d{5}|\[fonte:[a-z_]+\]|\*\*[^*]+\*\*|`[^`]+`|(?<![\w*])_[^_\n]+_(?![\w*]))/g;
+const TOKEN = /(ev_\d{5,}|\[fonte:[a-z_]+\]|\*\*[^*]+\*\*|`[^`]+`|(?<![\w*])_[^_\n]+_(?![\w*]))/g;
 const FONTE = {
   funil: 'funil',
   triagem: 'triagem',
@@ -30,7 +30,7 @@ const FONTE = {
 function Inline({ text, onEvidence }) {
   return text.split(TOKEN).map((p, i) => {
     if (!p) return null;
-    if (/^ev_\d{5}$/.test(p)) return <Ev key={i} id={p} onOpen={onEvidence} />;
+    if (/^ev_\d{5,}$/.test(p)) return <Ev key={i} id={p} onOpen={onEvidence} />;
     const f = /^\[fonte:([a-z_]+)\]$/.exec(p);
     if (f) return (
       <span key={i} className="src" title={`Número contado em código: bloco ${f[1]}`}>
