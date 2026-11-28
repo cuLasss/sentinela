@@ -34,13 +34,58 @@ const CORS_ORIGINS = (process.env.SENTINELA_CORS_ORIGINS ?? '').split(',').map((
 if (CORS_ORIGINS.length) app.use(cors({ origin: CORS_ORIGINS }));
 app.disable('x-powered-by');
 app.set('trust proxy', 'loopback');
-app.use((_req, res, next) => {
+// CSP estrita: so recursos da propria origem. O front nao usa script inline,
+// fonte externa nem CDN; estilo inline so nos atributos style do React.
+const CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; font-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'";
+app.use((req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'no-referrer');
   res.setHeader('X-Frame-Options', 'DENY');
   res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
+  if (!req.path.startsWith('/api/')) res.setHeader('Content-Security-Policy', CSP);
   next();
 });
+
+/**
+ * Limite por cliente nas rotas que custam CPU (analise) ou dinheiro do
+ * usuario (IA). Atras do tunel, o IP real vem no CF-Connecting-IP — e so e
+ * aceito quando a conexao chega do proprio loopback (o cloudflared); de fora,
+ * o cabecalho seria forjavel.
+ */
+const buckets = new Map();
+const clientOf = (req) => {
+  const fromLoopback = ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress);
+  return (fromLoopback && req.headers['cf-connecting-ip']) || req.socket.remoteAddress || '?';
+};
+function limit(name, max, windowMs) {
+  return (req, res, next) => {
+    if (req.method !== 'POST') return next();
+    const key = `${name}|${clientOf(req)}`;
+    const now = Date.now();
+    const b = buckets.get(key);
+    if (!b || now - b.start > windowMs) {
+      buckets.set(key, { start: now, n: 1 });
+      return next();
+    }
+    if (++b.n > max) {
+      res.setHeader('Retry-After', String(Math.ceil((b.start + windowMs - now) / 1000)));
+      return res.status(429).json({ ok: false, error: 'Muitas solicitações seguidas. Aguarde alguns minutos e tente de novo.' });
+    }
+    next();
+  };
+}
+setInterval(() => {
+  const now = Date.now();
+  for (const [k, b] of buckets) if (now - b.start > 3_600_000) buckets.delete(k);
+}, 600_000).unref();
+// por rota (e nao app.use com lista: o Express casaria o primeiro prefixo e
+// pularia o segundo — medido: 23 demos seguidas passavam)
+const limitAnalise = limit('analise', 20, 600_000);
+app.post('/api/analysis', limitAnalise);
+app.post('/api/analysis/demo', limitAnalise);
+app.post('/api/analysis/:id/report', limit('relatorio', 30, 600_000));
+app.post('/api/analysis/:id/chat', limit('chat', 60, 600_000));
 app.use(express.json({ limit: '2mb' }));
 
 // Demonstracao publica: a coleta via SSH conectaria ESTE servidor a maquinas de

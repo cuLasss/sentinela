@@ -1,0 +1,57 @@
+# Sentinela como servico do systemd, isolado.
+# Escuta SO em 127.0.0.1:4000; a internet chega pelo tunel da Cloudflare
+# (cloudflared), sem nenhuma porta aberta no servidor.
+[Unit]
+Description=Sentinela - deteccao e investigacao de incidentes em logs
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=sentinela
+Group=sentinela
+WorkingDirectory=/opt/sentinela/app/backend
+Environment=NODE_ENV=production
+Environment=PORT=4000
+Environment=HOST=127.0.0.1
+Environment=SENTINELA_PUBLIC_DEMO=1
+Environment=SENTINELA_MAX_UPLOAD_MB=50
+Environment=SENTINELA_MAX_RUNS=2
+Environment=SENTINELA_DATA=/var/lib/sentinela
+ExecStart=/usr/bin/node --max-old-space-size=1536 src/server.js
+Restart=on-failure
+RestartSec=3
+
+# --- recursos: o servico divide a maquina com outros; nunca passa disto ---
+MemoryHigh=1700M
+MemoryMax=2G
+CPUQuota=200%
+TasksMax=256
+
+# --- sandbox ---
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+SystemCallArchitectures=native
+UMask=0077
+StateDirectory=sentinela
+ReadWritePaths=/var/lib/sentinela
+
+[Install]
+WantedBy=multi-user.target
