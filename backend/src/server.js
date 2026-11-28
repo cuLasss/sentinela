@@ -19,6 +19,8 @@ import { buildBundle, renderForPrompt } from './reduce/bundle.js';
 import { streamAnalysis, catalog, DEFAULT_PROVIDER } from './ai/analyst.js';
 import { mountAnalysisRoutes, PUBLIC_DEMO } from './routes/analysis.js';
 import { mountLiveRoutes } from './routes/live.js';
+import { mountVigiaRoutes } from './routes/vigia.js';
+import { startVigia } from './live/vigia.js';
 import { startJanitor } from './pipeline/analysis.js';
 import { mountSessionReportRoutes } from './routes/session-report.js';
 import { mountProfileRoutes } from './routes/profiles.js';
@@ -90,6 +92,7 @@ app.post('/api/analysis/:id/chat', limit('chat', 60, 600_000));
 // laboratorio ao vivo: cada um ocupa a maquina por um minuto; controles sao leves
 app.post('/api/lab', limit('laboratorio', 12, 600_000));
 app.post('/api/lab/:id/controle', limit('controle', 300, 600_000));
+app.post('/api/vigia/teste', limit('aviso-teste', 10, 600_000));
 app.use(express.json({ limit: '2mb' }));
 
 // Demonstracao publica: a coleta via SSH conectaria ESTE servidor a maquinas de
@@ -446,6 +449,7 @@ function parseWindow(body = {}) {
 // analise de incidente por arquivo, pasta ou cenario de demonstracao
 mountAnalysisRoutes(app);
 mountLiveRoutes(app);
+mountVigiaRoutes(app);
 // coleta ao vivo via SSH (sem agente) e relatorio da janela coletada
 mountSessionReportRoutes(app);
 mountProfileRoutes(app);
@@ -522,4 +526,13 @@ server.listen(PORT, HOST, () => {
   console.log(`backend em http://localhost:${PORT}`);
   console.log(`provedor padrao: ${DEFAULT_PROVIDER} | com tier gratuito: ${gratis.join(', ')}`);
   if (PUBLIC_DEMO) console.log('modo demonstracao publica: coleta SSH e pasta do servidor desativadas');
+  // modo vigia: o Sentinela de olho nos logs deste servidor (nunca na demo publica)
+  if (process.env.SENTINELA_VIGIA === '1' && !PUBLIC_DEMO) {
+    try {
+      const v = startVigia();
+      v.ready.then(() => console.log(`modo vigia: seguindo ${[...v.found.files, ...(v.found.journal ? ['journald'] : [])].join(', ')} · avisos: ${v.channels.map((c) => c.name).join(', ') || 'só na tela'}`));
+    } catch (err) {
+      console.error(`modo vigia: ${err.message}`);
+    }
+  }
 });

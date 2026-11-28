@@ -1,8 +1,14 @@
 #!/usr/bin/env bash
 # Instala ou atualiza o Sentinela num Ubuntu 24.04 (x86_64 ou ARM64).
 #
-#   sudo bash deploy/instalar.sh            # main
+#   sudo bash deploy/instalar.sh            # demonstracao publica (main)
 #   sudo bash deploy/instalar.sh <commit>   # versao fixa (ex.: a da submissao)
+#   sudo bash deploy/instalar.sh --vigia    # MODO VIGIA: o Sentinela de olho nos logs
+#                                           # deste servidor, com aviso no celular
+#
+# Canais de aviso do modo vigia (opcional, tambem editaveis depois em
+# /etc/sentinela/sentinela.env): SENTINELA_TELEGRAM_TOKEN + SENTINELA_TELEGRAM_CHAT,
+# SENTINELA_NTFY_URL ou SENTINELA_WEBHOOK_URL (+ SENTINELA_WEBHOOK_FORMATO).
 #
 # Idempotente: rodar de novo atualiza o codigo, reconstroi e reinicia.
 # Nao abre porta nenhuma: o servico escuta so em 127.0.0.1:4000 e a
@@ -10,7 +16,14 @@
 set -euo pipefail
 
 REPO="${SENTINELA_REPO:-https://github.com/cuLasss/sentinela.git}"
-REF="${1:-main}"
+MODE=demo
+REF=main
+for arg in "$@"; do
+  case "$arg" in
+    --vigia) MODE=vigia ;;
+    *) REF="$arg" ;;
+  esac
+done
 BASE=/opt/sentinela
 APP="$BASE/app"
 SVC=sentinela
@@ -51,10 +64,47 @@ echo "==> dependencias e build"
 (cd "$APP/frontend" && as_svc npm ci --no-audit --no-fund --loglevel=error && as_svc npm run build --silent)
 
 echo "==> cenarios de demonstracao (sinteticos, deterministicos)"
-(cd "$APP/backend" && as_svc npm run cenario --silent)
+if [ "$MODE" = vigia ]; then
+  # no servidor vigiado so os cenarios pequenos (o laboratorio); o de 1 milhao fica de fora
+  (cd "$APP/backend" && as_svc node scripts/gerar-cenario.mjs ../samples/cenario-web01-rapido --pequeno >/dev/null && as_svc node scripts/gerar-cenario.mjs --web >/dev/null)
+else
+  (cd "$APP/backend" && as_svc npm run cenario --silent)
+fi
 
 echo "==> servico systemd"
 install -m 0644 "$APP/deploy/sentinela.service" /etc/systemd/system/$SVC.service
+DROPIN=/etc/systemd/system/$SVC.service.d
+if [ "$MODE" = vigia ]; then
+  echo "==> modo vigia: leitura dos logs deste servidor (so leitura, nenhuma porta)"
+  READ_GROUPS=""
+  for g in adm systemd-journal; do getent group "$g" >/dev/null && READ_GROUPS="$READ_GROUPS $g"; done
+  install -d -m 0755 "$DROPIN"
+  cat > "$DROPIN/vigia.conf" <<CONF
+[Service]
+Environment=SENTINELA_PUBLIC_DEMO=0
+Environment=SENTINELA_VIGIA=1
+Environment=SENTINELA_MAX_UPLOAD_MB=512
+SupplementaryGroups=${READ_GROUPS# }
+EnvironmentFile=-/etc/sentinela/sentinela.env
+CONF
+  install -d -m 0750 -o root -g "$SVC" /etc/sentinela
+  ENVF=/etc/sentinela/sentinela.env
+  if [ ! -f "$ENVF" ]; then
+    umask 027
+    {
+      echo "# Canais de aviso do modo vigia (descomente e preencha um ou mais)."
+      echo "# Depois: sudo systemctl restart sentinela"
+      for v in SENTINELA_TELEGRAM_TOKEN SENTINELA_TELEGRAM_CHAT SENTINELA_NTFY_URL SENTINELA_NTFY_TOKEN SENTINELA_WEBHOOK_URL SENTINELA_WEBHOOK_FORMATO SENTINELA_PUBLIC_URL SENTINELA_VIGIA_FONTES; do
+        if [ -n "${!v:-}" ]; then echo "$v=${!v}"; else echo "#$v="; fi
+      done
+    } > "$ENVF"
+    chown root:"$SVC" "$ENVF"
+    chmod 0640 "$ENVF"
+  fi
+else
+  # sem --vigia o modo e o de demonstracao: nada de ler os logs deste servidor
+  rm -f "$DROPIN/vigia.conf"
+fi
 systemctl daemon-reload
 systemctl enable --quiet $SVC
 systemctl restart $SVC
@@ -63,4 +113,11 @@ for _ in $(seq 1 30); do
   sleep 1
 done
 curl -fsS http://127.0.0.1:4000/api/config && echo
-echo "==> Sentinela no ar em 127.0.0.1:4000 (exponha pelo tunel da Cloudflare)"
+if [ "$MODE" = vigia ]; then
+  curl -fsS http://127.0.0.1:4000/api/vigia && echo
+  echo "==> Sentinela VIGIANDO este servidor em 127.0.0.1:4000 (nenhuma porta aberta)"
+  echo "    painel: ssh -L 4000:127.0.0.1:4000 <este-servidor>  e abra http://localhost:4000"
+  echo "    avisos no celular: edite /etc/sentinela/sentinela.env e rode: sudo systemctl restart sentinela"
+else
+  echo "==> Sentinela no ar em 127.0.0.1:4000 (exponha pelo tunel da Cloudflare)"
+fi

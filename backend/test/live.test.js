@@ -71,6 +71,45 @@ test('laboratorio ao vivo: o cenario chega linha a linha e termina igual ao uplo
   await rm(dir, { recursive: true, force: true });
 });
 
+test('modo vigia: segue arquivos que crescem, le o historico em silencio, avisa o novo e aguenta rotacao', async () => {
+  const { readFile, writeFile, appendFile, rename } = await import('node:fs/promises');
+  const dir = await mkdtemp(join(tmpdir(), 'sentinela-vigia-'));
+  execFileSync(process.execPath, [GERADOR, join(dir, 'gerado'), '--web'], { stdio: 'ignore' });
+  const read = async (f) => (await readFile(join(dir, 'gerado', f), 'utf8')).split('\n').filter(Boolean);
+  const [access, auth, syslog] = await Promise.all([read('access.log'), read('auth.log'), read('syslog')]);
+  // historico: o dia 23 inteiro ja estava nos arquivos quando o vigia ligou
+  const day = (l) => /2026-11-23|23\/Nov\/2026/.test(l);
+  const attack = (l) => /2026-11-24T1[0-6]:|24\/Nov\/2026:1[0-6]:/.test(l);
+  const files = { 'access.log': access, 'auth.log': auth, syslog };
+  for (const [name, lines] of Object.entries(files)) await writeFile(join(dir, name), `${lines.filter(day).join('\n')}\n`);
+
+  const { startVigia, vigiaStatus } = await import('../src/live/vigia.js');
+  const got = [];
+  const v = startVigia({ sources: Object.keys(files).map((f) => join(dir, f)).join(','), channels: [{ name: 'teste', send: async (m) => got.push(m) }], name: 'portal-teste', pollMs: 100, tickMs: 150 });
+  await v.ready;
+  assert.equal(got.length, 0, 'historico lido ao ligar nao vira aviso');
+  assert.ok(vigiaStatus().linhas > 10_000);
+
+  // o ataque chega aos poucos, como num servidor de verdade
+  for (const [name, lines] of Object.entries(files)) await appendFile(join(dir, name), `${lines.filter(attack).join('\n')}\n`);
+  const until = async (cond, ms = 15_000) => {
+    const t = Date.now();
+    while (!cond() && Date.now() - t < ms) await new Promise((r) => setTimeout(r, 100));
+  };
+  await until(() => got.some((m) => m.kind === 'invasao' || (m.kind === 'caso' && m.title.startsWith('🚨'))));
+  assert.ok(got.some((m) => m.title.includes('Invasão pelo site')), `avisos: ${got.map((m) => m.title).join(' | ')}`);
+
+  // logrotate: o auth.log vira auth.log.1 e nasce um novo; o vigia segue o novo
+  await rename(join(dir, 'auth.log'), join(dir, 'auth.log.1'));
+  await writeFile(join(dir, 'auth.log'), `${auth.filter((l) => /2026-11-24T19:/.test(l)).join('\n')}\n`);
+  await until(() => vigiaStatus().fontes.find((f) => f.fonte.endsWith('auth.log')).rotacoes > 0);
+  assert.equal(vigiaStatus().fontes.find((f) => f.fonte.endsWith('auth.log')).rotacoes, 1);
+  assert.ok(vigiaStatus().avisos.length >= 1);
+
+  v.stop();
+  await rm(dir, { recursive: true, force: true });
+});
+
 test('aviso: texto completo para canais de texto e canais lidos do ambiente', async () => {
   const ctx = {
     events: { ev_1: { ts: '2026-11-24T13:11:20Z', src_ip: '203.0.113.88', http: { path: '/up/a.php?cmd=id', status: 200 } } },

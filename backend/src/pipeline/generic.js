@@ -420,6 +420,30 @@ export async function openSource(filePath) {
   return { format, stats, batches };
 }
 
+/**
+ * Leitor LINHA A LINHA para o ao vivo (modo vigia): a mesma deteccao de data e a
+ * mesma limpeza do lote, sem multilinha (log de seguranca e uma linha por fato)
+ * e sem guardar nada. `startLine`: numero da primeira linha entregue — a
+ * evidencia clicavel rele o arquivo por esse numero. Linha sem data devolve null.
+ */
+export function createLineParser(file, { startLine = 0 } = {}) {
+  const hint = { last: -1 };
+  let lineNo = startLine;
+  const parse = (raw) => {
+    lineNo += 1;
+    const line = cleanLine(raw);
+    if (!line || !line.trim()) return null;
+    const t = findTimestamp(line, hint);
+    if (t === null) return null;
+    return makeEvent({ ts_ms: t.ms, line, file, line_no: lineNo, message: stripTimestamp(line, t) });
+  };
+  parse.reset = (n = 0) => {
+    lineNo = n;
+  };
+  parse.lineNo = () => lineNo;
+  return parse;
+}
+
 /** Conveniencia para teste e ferramenta de linha de comando: le o arquivo inteiro. */
 export async function parseAnyFile(filePath) {
   const { stats, batches } = await openSource(filePath);

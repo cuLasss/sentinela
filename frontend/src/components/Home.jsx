@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import * as api from '../lib/api.js';
+import VigiaCard from './VigiaCard.jsx';
 import { bytes, n } from '../lib/format.js';
 import { Icon, Spinner } from './ui.jsx';
 
@@ -138,6 +139,7 @@ export default function Home({ config, onOpen, onLive, notify }) {
 
   return (
     <div className="container page">
+      {config && !config.public_demo && <VigiaCard onOpen={onOpen} notify={notify} />}
       <section className="hero" aria-labelledby="hero-title">
         <div>
           <span className="eyebrow">

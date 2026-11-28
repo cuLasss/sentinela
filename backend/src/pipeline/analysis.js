@@ -519,13 +519,21 @@ export async function rawLines(a, { event_id = null, file = null, line_no = null
     file = ref.file;
     line_no = ref.line_no;
   }
-  const f = (a.parse_files ?? []).find((x) => x.name === file) ?? a.files.find((x) => x.name === file);
-  if (!f) throw new Error(`Arquivo ${file} não pertence a esta análise`);
   const target = Number(line_no);
   if (!Number.isInteger(target) || target < 1) throw new Error('linha inválida');
   const span = Math.min(30, Math.max(0, Number(around) || 6));
   const from = Math.max(1, target - span);
   const to = target + span;
+  // fonte sem arquivo (journald no modo vigia): as linhas recentes ficam em memoria
+  const mem = a.memory?.[file];
+  if (mem) {
+    const lines = [];
+    for (let k = from; k <= to; k++) if (mem.has(k)) lines.push({ line_no: k, text: mem.get(k).slice(0, 2000), hit: k === target });
+    if (!lines.some((l) => l.hit)) throw new Error('Essa linha já saiu da memória recente do journald (consulte com journalctl)');
+    return { event_id, file, line_no: target, lines };
+  }
+  const f = (a.parse_files ?? []).find((x) => x.name === file) ?? a.files.find((x) => x.name === file);
+  if (!f) throw new Error(`Arquivo ${file} não pertence a esta análise`);
 
   const input = createReadStream(f.path);
   const rl = createInterface({ input, crlfDelay: Infinity });

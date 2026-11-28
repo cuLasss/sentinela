@@ -105,9 +105,12 @@ export default function AnalysisPage({ id, config, onHome, notify, onTitle }) {
         if (stop) return;
         setA(cur);
         onTitle?.(cur.name);
-        if (cur.status === 'ready') {
+        if (cur.status === 'ready' || cur.status === 'live') {
           const o = await api.getOverview(id);
-          if (!stop) setOv(o);
+          if (stop) return;
+          setOv(o);
+          // ao vivo (modo vigia, laboratorio em andamento): a foto se renova sozinha
+          if (cur.status === 'live') timer = setTimeout(tick, 5_000);
           return;
         }
         if (cur.status === 'error') return setErr({ kind: 'falha', message: cur.error ?? 'A análise falhou' });
@@ -152,5 +155,15 @@ export default function AnalysisPage({ id, config, onHome, notify, onTitle }) {
     );
   }
 
-  return <Workspace analysis={a} overview={ov} config={config} notify={notify} onAnalysis={setA} />;
+  return (
+    <>
+      {a?.status === 'live' && (
+        <div className="container live-strip" role="status">
+          <span className="live-dot" aria-hidden="true" /> <b>Ao vivo</b>
+          <span className="muted small">{a.origin === 'vigia' ? 'o Sentinela está seguindo os logs deste servidor; a página se atualiza sozinha.' : 'a simulação ainda está rodando; a página se atualiza sozinha.'}</span>
+        </div>
+      )}
+      <Workspace analysis={a} overview={ov} config={config} notify={notify} onAnalysis={setA} />
+    </>
+  );
 }

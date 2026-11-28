@@ -45,6 +45,10 @@ export const startLab = (scenario) => req('/api/lab', { method: 'POST', body: { 
 export const labControl = (id, body) => req(`/api/lab/${id}/controle`, { method: 'POST', body }).then((d) => d.lab);
 export const labStreamUrl = (id) => `${BASE}/api/lab/${id}/stream`;
 
+// modo vigia (instalacao privada)
+export const getVigia = () => req('/api/vigia').then((d) => d.vigia);
+export const testVigia = () => req('/api/vigia/teste', { method: 'POST' }).then((d) => d.resultados);
+
 /** Upload com progresso real (XHR: fetch ainda nao expoe progresso de envio). */
 export function uploadFiles(files, { name, onProgress } = {}) {
   return new Promise((resolve, reject) => {

@@ -72,7 +72,10 @@ const proven = (c) => (c.entities.access_ips?.length ?? 0) > 0;
  * continua sendo o mesmo caso (a chave e qualquer alerta ja avisado).
  */
 export function createNotifier({ minSeverity = 'alta', channels = [], link = null, onError = () => {} } = {}) {
-  const byAlert = new Map(); // alert_id → registro do caso avisado
+  // chave ESTAVEL do alerta (regra + entidade + inicio): sobrevive a reconstrucao do
+  // motor no modo vigia, entao um caso antigo nunca e avisado de novo
+  const keyOf = (a) => `${a.rule_id}|${a.entity ?? ''}|${a.first_ts}`;
+  const byAlert = new Map(); // chave do alerta → registro do caso avisado
   const sent = [];
   let seq = 0;
 
@@ -115,19 +118,20 @@ export function createNotifier({ minSeverity = 'alta', channels = [], link = nul
   return {
     sent,
     /** Avisos novos desde a ultima foto (e ja despachados para os canais). */
-    update(ctx, { analysisId = null } = {}) {
+    /** `silent`: so aprende o estado (historico lido ao ligar nao vira aviso). */
+    update(ctx, { analysisId = null, silent = false } = {}) {
       const out = [];
       for (const c of ctx.cases ?? []) {
         if (SEV[c.severity] < SEV[minSeverity]) continue;
         const alerts = c.alerts.map((id) => ctx.alerts.find((a) => a.id === id)).filter(Boolean);
         const logTs = alerts.reduce((m, a) => (a.last_ts > m ? a.last_ts : m), '');
-        let rec = alerts.map((a) => byAlert.get(a.id)).find(Boolean) ?? null;
+        let rec = alerts.map((a) => byAlert.get(keyOf(a))).find(Boolean) ?? null;
         if (!rec) {
           out.push(build('caso', c, alerts, ctx, { analysisId }));
           rec = { severity: c.severity, stages: new Set(c.stages), alerts: new Set(), ips: new Set(c.entities.ips), proven: proven(c), lastTs: logTs };
         } else {
           const newStages = c.stages.filter((s) => !rec.stages.has(s));
-          const newAlerts = alerts.filter((a) => !rec.alerts.has(a.id) && SEV[a.severity] >= SEV.alta);
+          const newAlerts = alerts.filter((a) => !rec.alerts.has(keyOf(a)) && SEV[a.severity] >= SEV.alta);
           const newIps = c.entities.ips.filter((ip) => !rec.ips.has(ip));
           const exfil = newAlerts.filter((a) => a.rule_id === 'web-exfiltracao');
           const sevUp = SEV[c.severity] > SEV[rec.severity];
@@ -149,15 +153,16 @@ export function createNotifier({ minSeverity = 'alta', channels = [], link = nul
             for (const ip of c.entities.ips) rec.ips.add(ip);
             rec.lastTs = logTs;
             // alerta so conta como "ja avisado" quando um aviso sai
-            for (const a of alerts) rec.alerts.add(a.id);
+            for (const a of alerts) rec.alerts.add(keyOf(a));
           }
           rec.severity = c.severity;
           rec.proven = rec.proven || proven(c);
         }
         // todo alerta do caso aponta para o mesmo registro (caso que cresce continua o mesmo)
-        for (const a of alerts) byAlert.set(a.id, rec);
-        if (!rec.alerts.size) for (const a of alerts) rec.alerts.add(a.id);
+        for (const a of alerts) byAlert.set(keyOf(a), rec);
+        if (!rec.alerts.size) for (const a of alerts) rec.alerts.add(keyOf(a));
       }
+      if (silent) return [];
       for (const msg of out) {
         sent.push(msg);
         for (const ch of channels) ch.send(msg).catch((err) => onError(ch.name, err));
@@ -171,18 +176,12 @@ export function createNotifier({ minSeverity = 'alta', channels = [], link = nul
 
 /** Texto corrido para quem so aceita texto (Telegram, Discord, Slack). */
 export function plainText(msg) {
-  return [
-    msg.title,
-    '',
-    msg.body,
-    '',
-    `Severidade: ${SEV_PT[msg.severity] ?? msg.severity} · Fases: ${msg.stages.join(' → ')}`,
-    '',
-    'Faça agora:',
-    ...msg.actions.map((a, i) => `${i + 1}. ${a}`),
-    '',
-    `Prova: ${msg.evidence.join(', ')}${msg.link ? ` — ${msg.link}` : ''}`,
-  ].join('\n');
+  const blocks = [[msg.title], [msg.body]];
+  if (msg.stages?.length) blocks.push([`Severidade: ${SEV_PT[msg.severity] ?? msg.severity} · Fases: ${msg.stages.join(' → ')}`]);
+  if (msg.actions?.length) blocks.push(['Faça agora:', ...msg.actions.map((a, i) => `${i + 1}. ${a}`)]);
+  const proof = [msg.evidence?.length ? `Prova: ${msg.evidence.join(', ')}` : null, msg.link].filter(Boolean).join(' — ');
+  if (proof) blocks.push([proof]);
+  return blocks.map((b) => b.join('\n')).join('\n\n');
 }
 
 const post = (url, body, headers = {}) =>

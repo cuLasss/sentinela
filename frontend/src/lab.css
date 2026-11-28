@@ -662,3 +662,56 @@
     height: 340px;
   }
 }
+
+/* ─────────────────────────── modo vigia (instalado) ─────────────────────────── */
+.live-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding-top: 14px;
+}
+.vigia {
+  display: grid;
+  gap: 16px;
+  margin-bottom: 18px;
+  border-color: color-mix(in srgb, var(--crit) 35%, var(--border));
+}
+.vigia-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 14px;
+}
+.vigia-head .eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.vigia-head .section-title {
+  margin: 6px 0 2px;
+}
+.vigia-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+.vigia-list {
+  display: grid;
+  gap: 6px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.vigia-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+@media (max-width: 760px) {
+  .vigia-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
