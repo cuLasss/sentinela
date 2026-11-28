@@ -223,7 +223,7 @@ Os testes cobrem:
 O motor de redução de contexto e o relatório auditado nasceram no nosso projeto de código aberto [`hackathon-reply-ofc`](https://github.com/Breno-Duarte23/hackathon-reply-ofc), público desde agosto de 2026, no repositório do Breno André Duarte, integrante deste time. Ele foi importado sem o histórico original (commit inicial deste repositório, item 6.2 do regulamento).
 
 - **Veio de lá:** o motor que lê milhões de linhas em streaming, a classificação básica dos eventos do sshd, a auditoria das citações e o isolamento do log no prompt da IA.
-- **Foi construído aqui, durante o Hack Brasil (78% das linhas atuais):** o normalizador de segurança, as 29 regras da Guarda, a correlação em casos, o relatório por regras, o laboratório, o modo vigia, o "Conter agora", a interface e o deploy.
+- **Foi construído aqui, durante o Hack Brasil (80% das linhas atuais):** o normalizador de segurança, as 29 regras da Guarda, a correlação em casos, o relatório por regras, o laboratório, o modo vigia, o "Conter agora", a interface e o deploy.
 
 ## Time
 
