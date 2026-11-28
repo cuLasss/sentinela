@@ -6,7 +6,7 @@ Node.js 20+ / Express. Lê logs em streaming, detecta com a Guarda, correlaciona
 npm install
 npm run cenario   # gera os cenários sintéticos de demonstração em ../samples
 npm start         # API em http://127.0.0.1:4000 (serve ../frontend/dist se existir)
-npm test          # 49 testes
+npm test          # 57 testes
 ```
 
 ## Mapa
@@ -35,7 +35,7 @@ npm test          # 49 testes
 | `POST /api/analysis/:id/key` | Conecta a IA do usuário (a chave fica só em memória) |
 | `POST /api/analysis/:id/report` | Relatório em SSE: regras (sem chave) ou Analista → Revisor, sempre auditado |
 | `POST /api/analysis/:id/chat` | Pergunta livre sobre o caso, em SSE |
-| `POST /api/lab` · `GET /api/lab/:id/stream` · `POST /api/lab/:id/controle` | Laboratório ao vivo: começa a simulação, assiste por SSE (linhas, contadores, caso, avisos, diário) e controla (pausar, velocidade, pular) |
+| `POST /api/lab` · `GET /api/lab/:id/stream` · `POST /api/lab/:id/controle` | Laboratório ao vivo: começa a simulação, assiste por SSE (linhas, contadores, caso, avisos, diário) e controla (pausar, velocidade, pular, encerrar — quem sai da tela libera a máquina na hora) |
 | `GET /api/vigia` · `POST /api/vigia/teste` | Modo vigia (só instalação privada): estado das fontes seguidas e aviso de teste aos canais |
 | `GET /api/analysis/:id/report.md` · `.docx` · `.print` | Exportação |
 

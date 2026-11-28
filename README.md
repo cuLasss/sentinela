@@ -84,7 +84,7 @@ A latência é medida da linha ao aviso e fica em dezenas de milissegundos. Um d
 | **Não se deixa enganar** | Log é dado hostil. Texto escrito para manipular uma IA (*prompt injection*) é detectado por regra e vira **achado de segurança**, nunca instrução. O modelo recebe o contexto isolado como dado não confiável. |
 | **Funciona sem IA** | A Guarda detecta, correlaciona e **monta o relatório completo pelas regras**, com os mesmos nove cabeçalhos, as mesmas citações e a mesma auditoria. Se a IA cair no meio (cota, rede) ou errar uma citação, o Sentinela cai para o relatório por regras e explica o motivo. |
 | **Sua chave, seus dados (BYOK)** | IA opcional com a chave do próprio usuário: Anthropic (Claude), Gemini, Groq, OpenRouter, Ollama local ou qualquer endpoint compatível. A chave vive só na memória da análise, e o provedor recebe algumas dezenas de linhas citáveis, não os arquivos inteiros. |
-| **Regras abertas** | A detecção é feita por 21 regras em YAML no estilo Sigma, que qualquer pessoa lê e altera. Nenhuma caixa-preta decide sozinha que houve ataque. |
+| **Regras abertas** | A detecção é feita por 24 regras em YAML no estilo Sigma, que qualquer pessoa lê e altera. Nenhuma caixa-preta decide sozinha que houve ataque. |
 
 ## Como funciona
 
@@ -174,7 +174,7 @@ Basta salvar o arquivo em `backend/rules/`. Uma regra inválida derruba a análi
 ## Testes
 
 ```bash
-cd backend && npm test    # 49 testes
+cd backend && npm test    # 57 testes
 ```
 
 Os testes cobrem:

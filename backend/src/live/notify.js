@@ -63,8 +63,20 @@ export function actionsFor(c, alerts, ctx) {
 // "avancou" no maximo um por minuto (de log) por caso: as fases se acumulam e
 // vao juntas. Invasao comprovada e dado saindo nunca esperam.
 const THROTTLE_MS = 60_000;
+const MAX_SENT = 200;
+const MAX_KEYS = 20_000;
 const newest = (alerts) => [...alerts].sort((x, y) => y.last_ts.localeCompare(x.last_ts));
 const proven = (c) => (c.entities.access_ips?.length ?? 0) > 0;
+
+/** Dois casos que viraram um (uniao de alertas): o que ja foi avisado de cada um vale para o todo. */
+function mergeRecords(into, other) {
+  for (const s of other.stages) into.stages.add(s);
+  for (const k of other.alerts) into.alerts.add(k);
+  for (const ip of other.ips) into.ips.add(ip);
+  if (SEV[other.severity] > SEV[into.severity]) into.severity = other.severity;
+  into.proven = into.proven || other.proven;
+  if (other.lastTs > into.lastTs) into.lastTs = other.lastTs;
+}
 
 /**
  * Notificador com memoria: compara cada foto do contexto com o que ja foi
@@ -98,6 +110,8 @@ export function createNotifier({ minSeverity = 'alta', channels = [], link = nul
                 : `⚠️ ${movers[0]?.title ?? 'O ataque avançou'}`;
     const body = kind === 'caso' || kind === 'invasao' ? story(c, alerts, ctx) : movers.slice(0, 2).map((a) => `${sentence(a.reason)}.`).join(' ');
     const evidence = [...new Set(movers.map((a) => a.evidence.at(-1)).filter(Boolean))];
+    // a prova em arquivo:linha — da para conferir no servidor mesmo sem abrir o painel
+    const proof = evidence.map((id) => ({ id, ref: ctx.events[id]?.raw_ref ? `${ctx.events[id].raw_ref.file}:${ctx.events[id].raw_ref.line_no}` : null })).filter((p) => p.ref);
     const last = alerts.reduce((m, a) => (a.last_ts > m ? a.last_ts : m), '');
     return {
       id: `av_${String(++seq).padStart(3, '0')}`,
@@ -110,6 +124,7 @@ export function createNotifier({ minSeverity = 'alta', channels = [], link = nul
       stages: c.stages.map((s) => STAGE_LABEL[s] ?? s),
       actions: actionsFor(c, alerts, ctx),
       evidence,
+      proof,
       ts_log: last || null,
       link: link ? `${link.replace(/\/$/, '')}/#/analise/${extra.analysisId ?? ''}` : null,
     };
@@ -124,14 +139,20 @@ export function createNotifier({ minSeverity = 'alta', channels = [], link = nul
     /**
      * Avisos novos desde a ultima foto (e ja despachados para os canais).
      * `silent`: so aprende o estado (historico lido ao ligar nao vira aviso).
+     * `silentBefore` (ms do log): aprende sem avisar o que terminou antes disso.
      */
-    update(ctx, { analysisId = null, silent = false } = {}) {
+    update(ctx, { analysisId = null, silent = false, silentBefore = null } = {}) {
       const out = [];
+      // o relogio do LOG (a ultima linha lida), nao o da parede: no laboratorio uma
+      // hora de log passa em meio segundo, e o aviso adiado sai quando a hora chega
+      const nowLog = ctx.window?.to ? Date.parse(ctx.window.to) : null;
       for (const c of ctx.cases ?? []) {
         if (SEV[c.severity] < SEV[minSeverity]) continue;
         const alerts = c.alerts.map((id) => ctx.alerts.find((a) => a.id === id)).filter(Boolean);
         const logTs = alerts.reduce((m, a) => (a.last_ts > m ? a.last_ts : m), '');
-        let rec = alerts.map((a) => byAlert.get(keyOf(a))).find(Boolean) ?? null;
+        const recs = [...new Set(alerts.map((a) => byAlert.get(keyOf(a))).filter(Boolean))];
+        let rec = recs[0] ?? null;
+        for (const other of recs.slice(1)) mergeRecords(rec, other);
         if (!rec) {
           out.push(build('caso', c, alerts, ctx, { analysisId }));
           rec = { severity: c.severity, stages: new Set(c.stages), alerts: new Set(), ips: new Set(c.entities.ips), proven: proven(c), lastTs: logTs };
@@ -143,7 +164,7 @@ export function createNotifier({ minSeverity = 'alta', channels = [], link = nul
           const sevUp = SEV[c.severity] > SEV[rec.severity];
           const stageMovers = alerts.filter((a) => (a.stages ?? [a.stage]).some((s) => newStages.includes(s)));
           const ipMovers = alerts.filter((a) => a.evidence.some((id) => newIps.includes(ctx.events[id]?.src_ip)));
-          const due = !rec.lastTs || Date.parse(logTs) - Date.parse(rec.lastTs) >= THROTTLE_MS;
+          const due = !rec.lastTs || (nowLog ?? Date.parse(logTs)) - Date.parse(rec.lastTs) >= THROTTLE_MS;
           let kind = null;
           if (exfil.length) kind = 'dados';
           // a suspeita virou invasao comprovada (acesso provado): aviso proprio, na hora
@@ -161,19 +182,23 @@ export function createNotifier({ minSeverity = 'alta', channels = [], link = nul
             // alerta so conta como "ja avisado" quando um aviso sai
             for (const a of alerts) rec.alerts.add(keyOf(a));
           }
-          rec.severity = c.severity;
+          // a maior ja vista: severidade que cai e sobe de novo nao vira aviso repetido
+          if (SEV[c.severity] > SEV[rec.severity]) rec.severity = c.severity;
           rec.proven = rec.proven || proven(c);
         }
         // todo alerta do caso aponta para o mesmo registro (caso que cresce continua o mesmo)
         for (const a of alerts) byAlert.set(keyOf(a), rec);
         if (!rec.alerts.size) for (const a of alerts) rec.alerts.add(keyOf(a));
       }
+      while (byAlert.size > MAX_KEYS) byAlert.delete(byAlert.keys().next().value);
       if (silent) return [];
-      for (const msg of out) {
+      const fresh = silentBefore === null ? out : out.filter((m) => m.ts_log && Date.parse(m.ts_log) >= silentBefore);
+      for (const msg of fresh) {
         sent.push(msg);
         for (const ch of channels) ch.send(msg).catch((err) => onError(ch.name, err));
       }
-      return out;
+      if (sent.length > MAX_SENT) sent.splice(0, sent.length - MAX_SENT);
+      return fresh;
     },
   };
 }
@@ -185,7 +210,8 @@ export function plainText(msg) {
   const blocks = [[msg.title], [msg.body]];
   if (msg.stages?.length) blocks.push([`Severidade: ${SEV_PT[msg.severity] ?? msg.severity} · Fases: ${msg.stages.join(' → ')}`]);
   if (msg.actions?.length) blocks.push(['Faça agora:', ...msg.actions.map((a, i) => `${i + 1}. ${a}`)]);
-  const proof = [msg.evidence?.length ? `Prova: ${msg.evidence.join(', ')}` : null, msg.link].filter(Boolean).join(' — ');
+  const refs = msg.proof?.length ? msg.proof.map((p) => `${p.ref} (${p.id})`) : msg.evidence ?? [];
+  const proof = [refs.length ? `Prova: ${refs.join(', ')}` : null, msg.link].filter(Boolean).join(' — ');
   if (proof) blocks.push([proof]);
   return blocks.map((b) => b.join('\n')).join('\n\n');
 }
@@ -208,7 +234,7 @@ export function ntfy(url, token = null) {
   return {
     name: 'ntfy',
     send: (msg) =>
-      post(`${u.origin}/`, { topic, title: msg.title, message: [msg.body, '', 'Faça agora:', ...msg.actions.map((a, i) => `${i + 1}. ${a}`)].join('\n'), priority: priority[msg.severity] ?? 3, tags: ['rotating_light'], ...(msg.link ? { click: msg.link } : {}) }, token ? { Authorization: `Bearer ${token}` } : {}),
+      post(`${u.origin}/`, { topic, title: msg.title, message: [msg.body, '', 'Faça agora:', ...msg.actions.map((a, i) => `${i + 1}. ${a}`), ...(msg.proof?.length ? ['', `Prova: ${msg.proof.map((p) => p.ref).join(', ')}`] : [])].join('\n'), priority: priority[msg.severity] ?? 3, tags: ['rotating_light'], ...(msg.link ? { click: msg.link } : {}) }, token ? { Authorization: `Bearer ${token}` } : {}),
   };
 }
 

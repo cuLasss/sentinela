@@ -65,10 +65,76 @@ test('laboratorio ao vivo: o cenario chega linha a linha e termina igual ao uplo
   assert.equal(o.assessment.verdict, 'incidente_confirmado');
   assert.equal(o.cases.length, 1);
   assert.equal(o.cases[0].stages.length, 8);
-  assert.equal(o.alerts.length, 219);
+  // 221: inclui a leitura do .env e o cron que baixa codigo, pelo web shell
+  assert.equal(o.alerts.length, 221);
 
   await an.remove(L.id);
   await rm(dir, { recursive: true, force: true });
+});
+
+test('laboratorio: vaga reservada na hora, dois por visitante, encerrar libera e quem chega depois do fim recebe o fim', async () => {
+  // o modulo ja leu SENTINELA_SAMPLES no teste anterior: o cenario volta para la
+  const dir = process.env.SENTINELA_SAMPLES ?? (await mkdtemp(join(tmpdir(), 'sentinela-lab2-')));
+  process.env.SENTINELA_SAMPLES = dir;
+  execFileSync(process.execPath, [GERADOR, join(dir, 'cenario-portal'), '--web'], { stdio: 'ignore' });
+  const lab = await import('../src/live/lab.js');
+  const an = await import('../src/pipeline/analysis.js');
+  const quem = '198.51.100.7';
+  // tres cliques ao mesmo tempo do mesmo visitante: dois entram, o terceiro e recusado
+  const tries = await Promise.allSettled([1, 2, 3].map(() => lab.startLab('invasao-pelo-site', { owner: quem })));
+  const labs = tries.filter((t) => t.status === 'fulfilled').map((t) => t.value);
+  assert.equal(labs.length, 2);
+  assert.equal(tries.find((t) => t.status === 'rejected').reason.status, 429);
+  // ninguem encerra o laboratorio dos outros
+  await assert.rejects(lab.control(labs[0], { acao: 'encerrar' }, { client: '203.0.113.5' }), /Só quem abriu/);
+  // encerrar no meio: maquina e analise liberadas na hora
+  await lab.control(labs[0], { acao: 'encerrar' }, { client: quem });
+  assert.throws(() => an.get(labs[0].id), /não encontrada/);
+  assert.throws(() => lab.getLab(labs[0].id), /não encontrado/);
+  // o outro vai ate o fim; quem conecta depois recebe a foto E o fim
+  await lab.control(labs[1], { acao: 'fim' });
+  const c1 = fakeClient();
+  lab.subscribe(labs[1], c1.res);
+  await c1.ended;
+  const late = fakeClient();
+  lab.subscribe(labs[1], late.res);
+  assert.deepEqual(late.events.map((e) => e.type), ['estado', 'fim']);
+  const elapsed = late.events[1].lab.elapsed_ms;
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(lab.describeLab(labs[1]).elapsed_ms, elapsed, 'cronometro parado no fim');
+  // terminado, encerrar nao apaga o relatorio daquele laboratorio
+  await lab.control(labs[1], { acao: 'encerrar' }, { client: quem });
+  assert.equal(an.get(labs[1].id).status, 'ready');
+  // resposta ja encerrada nunca recebe escrita (escrever depois do fim derrubaria o servidor)
+  const dead = { writableEnded: true, write() { throw new Error('escreveu depois do fim'); }, end() {}, on() {} };
+  lab.subscribe(labs[1], dead);
+  await an.remove(labs[1].id);
+});
+
+test('aviso: casos que se juntam nao repetem o que ja foi avisado; historico antigo so ensina', () => {
+  const al = (id, rule, sev, stage, ip, ts) => ({ id, rule_id: rule, title: rule, severity: sev, stage, stages: [stage], reason: `${rule} de ${ip}`, evidence: [`ev_${id}`], entity: `src_ip=${ip}`, first_ts: ts, last_ts: ts });
+  const events = { ev_a: { ts: '2026-11-24T13:00:00Z', src_ip: '203.0.113.1', raw_ref: { file: 'auth.log', line_no: 10 } }, ev_b: { ts: '2026-11-24T13:00:30Z', src_ip: '203.0.113.2', raw_ref: { file: 'auth.log', line_no: 20 } } };
+  const A = al('a', 'shell-reverso', 'alta', 'execucao', '203.0.113.1', '2026-11-24T13:00:00Z');
+  const B = al('b', 'ferramenta-baixada', 'alta', 'persistencia', '203.0.113.2', '2026-11-24T13:00:30Z');
+  const kase = (id, alerts, stages, ips) => ({ id, title: 'Caso', severity: 'alta', stages, alerts: alerts.map((x) => x.id), lead_alert: alerts[0].id, entities: { ips, users: [], hosts: ['web-01'], logins: [], iocs: [], access_ips: [] } });
+  const n = createNotifier();
+  const window = { to: '2026-11-24T13:01:00Z' };
+  const first = n.update({ events, window, alerts: [A, B], cases: [kase('cs_1', [A], ['execucao'], ['203.0.113.1']), kase('cs_2', [B], ['persistencia'], ['203.0.113.2'])] });
+  assert.equal(first.length, 2);
+  assert.equal(first[0].proof[0].ref, 'auth.log:10');
+  // os dois viraram um caso so: nada novo para contar
+  const merged = n.update({ events, window: { to: '2026-11-24T13:10:00Z' }, alerts: [A, B], cases: [kase('cs_1', [A, B], ['execucao', 'persistencia'], ['203.0.113.1', '203.0.113.2'])] });
+  assert.deepEqual(merged.map((m) => m.kind), []);
+  // silentBefore: caso que acabou antes do corte so e aprendido
+  const n2 = createNotifier();
+  const one = () => ({ events, window, alerts: [A], cases: [kase('cs_1', [A], ['execucao'], ['203.0.113.1'])] });
+  assert.equal(n2.update(one(), { silentBefore: Date.parse('2026-11-24T14:00:00Z') }).length, 0);
+  assert.equal(n2.update(one()).length, 0, 'aprendido em silencio, nao repete depois');
+});
+
+test('vigia: nomes de evidencia unicos por arquivo', async () => {
+  const { evidenceNames } = await import('../src/live/vigia.js');
+  assert.deepEqual(evidenceNames(['/var/log/auth.log', '/var/log/nginx/access.log', '/var/log/apache2/access.log']), ['auth.log', 'nginx/access.log', 'apache2/access.log']);
 });
 
 test('modo vigia: segue arquivos que crescem, le o historico em silencio, avisa o novo e aguenta rotacao', async () => {
@@ -86,28 +152,40 @@ test('modo vigia: segue arquivos que crescem, le o historico em silencio, avisa 
   const { startVigia, vigiaStatus } = await import('../src/live/vigia.js');
   const got = [];
   const v = startVigia({ sources: Object.keys(files).map((f) => join(dir, f)).join(','), channels: [{ name: 'teste', send: async (m) => got.push(m) }], name: 'portal-teste', pollMs: 100, tickMs: 150 });
-  await v.ready;
-  assert.equal(got.length, 0, 'historico lido ao ligar nao vira aviso');
-  assert.ok(vigiaStatus().linhas > 10_000);
+  try {
+    await v.ready;
+    assert.equal(got.length, 0, 'historico lido ao ligar nao vira aviso');
+    assert.ok(vigiaStatus().linhas > 10_000);
 
-  // o ataque chega aos poucos, como num servidor de verdade
-  for (const [name, lines] of Object.entries(files)) await appendFile(join(dir, name), `${lines.filter(attack).join('\n')}\n`);
-  const until = async (cond, ms = 15_000) => {
-    const t = Date.now();
-    while (!cond() && Date.now() - t < ms) await new Promise((r) => setTimeout(r, 100));
-  };
-  await until(() => got.some((m) => m.kind === 'invasao' || (m.kind === 'caso' && m.title.startsWith('🚨'))));
-  assert.ok(got.some((m) => m.title.includes('Invasão pelo site')), `avisos: ${got.map((m) => m.title).join(' | ')}`);
+    // o ataque chega aos poucos, como num servidor de verdade
+    for (const [name, lines] of Object.entries(files)) await appendFile(join(dir, name), `${lines.filter(attack).join('\n')}\n`);
+    const until = async (cond, ms = 15_000) => {
+      const t = Date.now();
+      while (!cond() && Date.now() - t < ms) await new Promise((r) => setTimeout(r, 100));
+    };
+    await until(() => got.some((m) => m.kind === 'invasao' || (m.kind === 'caso' && m.title.startsWith('🚨'))));
+    assert.ok(got.some((m) => m.title.includes('Invasão pelo site')), `avisos: ${got.map((m) => m.title).join(' | ')}`);
 
-  // logrotate: o auth.log vira auth.log.1 e nasce um novo; o vigia segue o novo
-  await rename(join(dir, 'auth.log'), join(dir, 'auth.log.1'));
-  await writeFile(join(dir, 'auth.log'), `${auth.filter((l) => /2026-11-24T19:/.test(l)).join('\n')}\n`);
-  await until(() => vigiaStatus().fontes.find((f) => f.fonte.endsWith('auth.log')).rotacoes > 0);
-  assert.equal(vigiaStatus().fontes.find((f) => f.fonte.endsWith('auth.log')).rotacoes, 1);
-  assert.ok(vigiaStatus().avisos.length >= 1);
-
-  v.stop();
-  await rm(dir, { recursive: true, force: true });
+    // logrotate: o auth.log vira auth.log.1 e nasce um novo; o vigia segue o novo
+    await rename(join(dir, 'auth.log'), join(dir, 'auth.log.1'));
+    await writeFile(join(dir, 'auth.log'), `${auth.filter((l) => /2026-11-24T19:/.test(l)).join('\n')}\n`);
+    await until(() => vigiaStatus().fontes.find((f) => f.fonte.endsWith('auth.log')).rotacoes > 0);
+    assert.equal(vigiaStatus().fontes.find((f) => f.fonte.endsWith('auth.log')).rotacoes, 1);
+    assert.ok(vigiaStatus().avisos.length >= 1);
+    // a evidencia de antes da rotacao continua mostrando a linha de antes (da memoria),
+    // e a do arquivo novo tem outro nome
+    const an = await import('../src/pipeline/analysis.js');
+    await until(() => v.a.memory['auth.log#2']?.size > 0);
+    const histAuth = auth.filter(day);
+    const old = await an.rawLines(v.a, { file: 'auth.log', line_no: histAuth.length, around: 0 });
+    assert.equal(old.lines[0].text, histAuth.at(-1));
+    const fresh = await an.rawLines(v.a, { file: 'auth.log#2', line_no: 1, around: 0 });
+    assert.match(fresh.lines[0].text, /2026-11-24T19:/);
+  } finally {
+    // falhou no meio: sem parar o vigia, os timers prendem o processo de teste
+    v.stop();
+    await rm(dir, { recursive: true, force: true });
+  }
 });
 
 test('aviso: texto completo para canais de texto e canais lidos do ambiente', async () => {

@@ -30,6 +30,9 @@ const SAMPLE_ACCEPTED = 10;
 const SSH_FAIL = new Set(['auth.ssh.failed', 'auth.ssh.max_attempts']);
 const ACCEPTED = new Set(['auth.ssh.accepted', 'auth.ssh.root_accepted']);
 const WEB_ATTACK = new Set(['web.attack', 'web.webshell']);
+// falhas que levam AO login: rajada com intervalos de ate 30 min entre uma e outra
+// (cinco senhas erradas de manha e o login certo a noite sao o admin, nao forca bruta)
+const BURST_GAP_MS = 30 * 60_000;
 
 function newActor(ip) {
   return {
@@ -38,7 +41,7 @@ function newActor(ip) {
     first_ts: null,
     last_ts: null,
     events: 0,
-    ssh: { failed: 0, invalid_user: 0, root_attempts: 0, probes: 0, users: new Set(), users_overflow: 0, accepted: [] },
+    ssh: { failed: 0, invalid_user: 0, root_attempts: 0, probes: 0, users: new Set(), users_overflow: 0, accepted: [], run: 0, run_last_ms: null, burst_before_success: 0 },
     web: { requests: 0, status: { '2xx': 0, '3xx': 0, '4xx': 0, '5xx': 0 }, attacks: {}, scans: 0, crawler: 0, ua: {}, ua_sample: null, paths: [], webshell_ok: 0, webshell_sizes: null, webshell_real: null },
     injection: 0,
     firewall_blocks: 0,
@@ -110,10 +113,17 @@ export function createActorIndex({ maxActors = 200_000 } = {}) {
             if (ev.user === 'root') a.ssh.root_attempts += 1;
             // a ULTIMA falha antes do sucesso e o que fecha a rajada na linha do tempo
             a.ssh.last_fail = ev;
+            // sem hora na linha: conta como a mesma rajada (a ordem do arquivo vale)
+            const now = Number.isFinite(ev.ts_ms) ? ev.ts_ms : a.ssh.run_last_ms ?? 0;
+            const gap = a.ssh.run_last_ms === null ? Infinity : now - a.ssh.run_last_ms;
+            a.ssh.run = gap <= BURST_GAP_MS ? a.ssh.run + 1 : 1;
+            a.ssh.run_last_ms = now;
             sample(a, ev, t);
           } else if (t === 'auth.ssh.invalid_user') {
             sample(a, ev, t, 1);
           } else if (ACCEPTED.has(t)) {
+            const now = Number.isFinite(ev.ts_ms) ? ev.ts_ms : a.ssh.run_last_ms;
+            if (a.ssh.run_last_ms !== null && now - a.ssh.run_last_ms <= BURST_GAP_MS) a.ssh.burst_before_success = Math.max(a.ssh.burst_before_success, a.ssh.run);
             if (a.ssh.accepted.length < SAMPLE_ACCEPTED) a.ssh.accepted.push({ user: ev.user, method: ev.auth_method, ts: ev.ts, ev });
             sample(a, ev, t, SAMPLE_ACCEPTED);
           } else if (t === 'net.ssh.probe' || t === 'auth.ssh.preauth_close') {
@@ -141,7 +151,8 @@ export function createActorIndex({ maxActors = 200_000 } = {}) {
                 w.attacks[label] = (w.attacks[label] ?? 0) + 1;
                 sample(a, ev, `web:${label}`, 2);
               }
-              if (t === 'web.webshell' && ev.http.status < 400) {
+              // so conta como comando executado o 2xx com um comando de fato (?cmd=id)
+              if (t === 'web.webshell' && ev.via === 'webshell' && ev.http.status >= 200 && ev.http.status < 300) {
                 w.webshell_ok += 1;
                 // o tamanho de cada resposta: no fim, as que tem o tamanho da
                 // "pagina padrao" do site (SPA) deixam de contar como execucao
@@ -201,6 +212,7 @@ export function createActorIndex({ maxActors = 200_000 } = {}) {
           a.web.webshell_real = a.web.webshell_ok - fake;
         }
         const r = classifyActor(a);
+        a.role_by_rule = null;
         // a regra por IP nao enxerga a historia inteira; a Guarda enxerga: quem
         // tem ACESSO provado num caso (login aceito, comando pelo web shell,
         // dados baixados) e invasor, mesmo que nunca tenha errado uma senha
@@ -267,7 +279,7 @@ export function classifyActor(a) {
   const success = a.ssh.accepted.length > 0;
   const systematic = attempts >= 5 || users >= 3 || webAttacks >= 3 || a.web.scans >= 5;
 
-  if ((success && (attempts >= 5 || webAttacks >= 3)) || (a.web.webshell_real ?? a.web.webshell_ok) > 0) {
+  if ((success && (a.ssh.burst_before_success >= 5 || webAttacks >= 3)) || (a.web.webshell_real ?? a.web.webshell_ok) > 0) {
     return { role: 'invasor', score: 10_000 + attempts + webAttacks * 5 };
   }
   if (systematic || a.injection > 0) {

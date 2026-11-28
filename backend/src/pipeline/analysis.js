@@ -37,12 +37,14 @@ import { sugerirPerguntas } from '../ai/sugestoes.js';
 const ROOT = join(tmpdir(), 'sentinela');
 const registry = new Map();
 
-export function create({ name, origin = 'upload' } = {}) {
+export function create({ name, origin = 'upload', owner = null } = {}) {
   const id = `an_${randomBytes(6).toString('hex')}`;
   const a = {
     id,
     name: name || id,
     origin,
+    // quem abriu (IP do cliente): cota por visitante na demonstracao publica
+    owner,
     status: 'receiving', // receiving | processing | ready | error
     created_at: new Date().toISOString(),
     touched_at: Date.now(),
@@ -60,6 +62,13 @@ export function create({ name, origin = 'upload' } = {}) {
   };
   registry.set(id, a);
   return a;
+}
+
+/** Analises abertas por um cliente (o vigia do servidor nao conta). */
+export function countByOwner(owner) {
+  let n = 0;
+  for (const a of registry.values()) if (a.owner === owner && a.origin !== 'vigia') n += 1;
+  return n;
 }
 
 export function get(id) {
@@ -328,7 +337,7 @@ export function rebuildContext(a, { budgetTokens, environment = {} } = {}) {
   if (!a.result) return a;
   if (budgetTokens) a.budget_tokens = budgetTokens;
   const targetTokens = a.budget_tokens ?? 12_000;
-  a.context = buildIncidentContext(a.result, { budgetTokens: targetTokens, environment: { ...(a.environment ?? {}), ...environment } });
+  a.context = buildIncidentContext(a.result, { budgetTokens: targetTokens, environment: { ...(a.environment ?? {}), ...environment }, ids: (a.idSeq ??= { seq: 0 }) });
   const { stable, volatile, tokens_estimate } = renderContextForPrompt(a.context);
   a.prompt = { system: ANALYST_INSTRUCTIONS, stable, volatile, prefix: CONTEXT_PREFIX, suffix: CONTEXT_SUFFIX, ack: CONTEXT_ACK, tokens_estimate };
   // a auditoria valida [fonte:x] contra os blocos que ESTE prompt tem
@@ -521,19 +530,26 @@ export async function rawLines(a, { event_id = null, file = null, line_no = null
   }
   const target = Number(line_no);
   if (!Number.isInteger(target) || target < 1) throw new Error('linha inválida');
-  const span = Math.min(30, Math.max(0, Number(around) || 6));
+  // linha alem do fim conhecido do arquivo: nao vale ler um arquivo de 1 GB inteiro para descobrir
+  const known = a.origin !== 'vigia' ? a.result?.sources?.find((s) => s.file === file)?.lines : null;
+  if (Number.isInteger(known) && target > known) throw new Error(`O arquivo ${file} tem ${known.toLocaleString('pt-BR')} linhas`);
+  // around=0 e pedido valido (so a linha): "|| 6" o transformaria em 6
+  const want = around === null || around === undefined || around === '' ? 6 : Number(around);
+  const span = Math.min(30, Math.max(0, Number.isFinite(want) ? Math.trunc(want) : 6));
   const from = Math.max(1, target - span);
   const to = target + span;
-  // fonte sem arquivo (journald no modo vigia): as linhas recentes ficam em memoria
+  // modo vigia: as linhas recentes ficam em memoria (o journald nao tem arquivo, e o
+  // arquivo que o logrotate girou ja nao e o mesmo no disco)
   const mem = a.memory?.[file];
-  if (mem) {
+  if (mem?.has(target)) {
     const lines = [];
     for (let k = from; k <= to; k++) if (mem.has(k)) lines.push({ line_no: k, text: mem.get(k).slice(0, 2000), hit: k === target });
-    if (!lines.some((l) => l.hit)) throw new Error('Essa linha já saiu da memória recente do journald (consulte com journalctl)');
     return { event_id, file, line_no: target, lines };
   }
   const f = (a.parse_files ?? []).find((x) => x.name === file) ?? a.files.find((x) => x.name === file);
+  if (!f && mem) throw new Error('Essa linha já saiu da memória recente do journald (consulte com journalctl)');
   if (!f) throw new Error(`Arquivo ${file} não pertence a esta análise`);
+  if (!f.path) throw new Error(`O arquivo ${file.replace(/#\d+$/, '')} girou (logrotate) e essa linha já saiu da memória recente: ela está no arquivo rotacionado (.1)`);
 
   const input = createReadStream(f.path);
   const rl = createInterface({ input, crlfDelay: Infinity });

@@ -6,7 +6,10 @@ description: >
   criação partiu de uma sessão suspeita, é a porta dos fundos sendo usada —
   muitas vezes de outro IP, para despistar.
 case_title: Porta dos fundos usada
-level: critical
+# conta nova + primeiro login tambem e o admin cadastrando a maria: alta, e so
+# prova invasao quando o caso ja tem outra prova (forca bruta que entrou, web shell)
+prova_acesso: com_outro
+level: high
 stage: persistencia
 tags: [attack.persistence, attack.t1136.001, attack.t1078]
 detection:

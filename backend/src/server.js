@@ -61,9 +61,9 @@ const clientOf = (req) => {
   const fromLoopback = ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress);
   return (fromLoopback && req.headers['cf-connecting-ip']) || req.socket.remoteAddress || '?';
 };
-function limit(name, max, windowMs) {
+function limit(name, max, windowMs, { anyMethod = false } = {}) {
   return (req, res, next) => {
-    if (req.method !== 'POST') return next();
+    if (!anyMethod && req.method !== 'POST') return next();
     const key = `${name}|${clientOf(req)}`;
     const now = Date.now();
     const b = buckets.get(key);
@@ -84,6 +84,11 @@ setInterval(() => {
 }, 600_000).unref();
 // por rota (e nao app.use com lista: o Express casaria o primeiro prefixo e
 // pularia o segundo — medido: 23 demos seguidas passavam)
+// quem pede: o mesmo criterio do limite, para a cota de analises por visitante
+app.use((req, _res, next) => {
+  req.clientId = clientOf(req);
+  next();
+});
 const limitAnalise = limit('analise', 20, 600_000);
 app.post('/api/analysis', limitAnalise);
 app.post('/api/analysis/demo', limitAnalise);
@@ -94,6 +99,8 @@ app.post('/api/lab', limit('laboratorio', 12, 600_000));
 app.post('/api/lab/:id/controle', limit('controle', 300, 600_000));
 app.post('/api/vigia/teste', limit('aviso-teste', 10, 600_000));
 app.post('/api/lab/:id/celular', limit('celular', 6, 600_000));
+// evidencia clicavel le arquivo do disco: generoso para quem clica, curto para quem martela
+app.get('/api/analysis/:id/raw', limit('evidencia', 240, 60_000, { anyMethod: true }));
 app.use(express.json({ limit: '2mb' }));
 
 // Demonstracao publica: a coleta via SSH conectaria ESTE servidor a maquinas de
@@ -454,7 +461,8 @@ mountVigiaRoutes(app);
 // coleta ao vivo via SSH (sem agente) e relatorio da janela coletada
 mountSessionReportRoutes(app);
 mountProfileRoutes(app);
-startJanitor();
+// demonstracao publica: analise parada sai em 30 min (a cota por visitante libera antes)
+startJanitor({ ttlMs: (PUBLIC_DEMO ? 30 : 60) * 60_000 });
 
 app.use('/api', (_req, res) => res.status(404).json({ ok: false, error: 'rota não encontrada' }));
 

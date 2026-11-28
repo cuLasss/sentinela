@@ -1,0 +1,27 @@
+title: Agendamento que busca código de fora
+id: agendamento-malicioso
+status: stable
+description: >
+  Uma linha nova no cron que baixa algo da internet ou abre conexão para fora
+  (curl, wget, /dev/tcp) — instalada pelo terminal (sudo) ou pelo web shell. É como o invasor garante a volta: mesmo que o acesso caia, o servidor
+  busca a ferramenta de novo a cada poucos minutos.
+level: high
+stage: persistencia
+tags: [attack.persistence, attack.t1053.003]
+detection:
+  pelo_terminal:
+    event_type: persistence.cron
+    cmd|re: '(curl|wget|fetch|/dev/(tcp|udp)/|base64 +-d|\bnc\s|python[23]? -c|perl -e)'
+  pelo_site:
+    cmd_type: persistence.cron
+    cmd|re: '(curl|wget|fetch|/dev/(tcp|udp)/|base64 +-d|\bnc\s|python[23]? -c|perl -e)'
+    # so o script que RESPONDEU (2xx) rodou o comando; 404 e sonda
+    http.status|gte: 200
+    http.status|lt: 300
+  condition: pelo_terminal or pelo_site
+group-by: [cmd]
+summary: "agendamento novo no cron que busca código de fora: {cmd}"
+falsepositives:
+  - Rotina de atualização legítima que baixa um script (confira a origem)
+response:
+  - Listar e limpar o crontab da conta (crontab -l -u <conta>) e conferir /etc/cron.d

@@ -1,0 +1,19 @@
+title: Conta adicionada a um grupo de administradores
+id: grupo-sudo
+status: stable
+description: >
+  Uma conta ganhou o poder de virar root (grupo sudo ou wheel). É a escalada que
+  fica: mesmo sem a senha do root, aquela conta passa a mandar no servidor. Conta
+  de serviço (www-data) nesse grupo é sinal quase certo de invasão.
+level: high
+stage: escalada
+tags: [attack.privilege_escalation, attack.t1098]
+detection:
+  mudanca:
+    event_type: privesc.sudo_group
+group-by: [target_user]
+summary: "a conta {target_user} foi colocada num grupo de administradores (sudo/wheel) em {host}{by}"
+falsepositives:
+  - Administrador promovendo um colega da equipe (confira quem e por quê)
+response:
+  - Conferir os membros dos grupos sudo/wheel (getent group sudo wheel) e remover quem não deveria estar lá

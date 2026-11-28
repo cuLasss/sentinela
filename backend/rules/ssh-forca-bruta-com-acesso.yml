@@ -5,6 +5,8 @@ description: >
   O mesmo IP erra a senha várias vezes em poucos minutos e, logo depois,
   consegue entrar. É o padrão de quem adivinhou a senha (ou usou uma vazada).
 case_title: Invasão por força bruta SSH
+# errou varias vezes e entrou: o login aceito prova o acesso do invasor
+prova_acesso: sempre
 level: critical
 stage: acesso_inicial
 tags: [attack.credential_access, attack.t1110.001, attack.initial_access, attack.t1078]

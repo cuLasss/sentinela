@@ -1,6 +1,6 @@
 import { REPORT_HEADERS, VERDICTS } from './prompt-analise.js';
 
-const EVENT_RE = /\bev_\d{5}\b/g;
+const EVENT_RE = /\bev_\d{5,}\b/g;
 const SOURCE_RE = /\[fonte:([a-z_]+)\]/gi;
 
 // Blocos que o contexto pode conter. A lista de verdade de cada analise vem de

@@ -1,0 +1,26 @@
+title: Leitura de arquivo com senhas ou chaves
+id: credenciais-lidas
+status: stable
+description: >
+  Alguém leu um arquivo que guarda segredos: /etc/shadow, chave privada SSH, o
+  .env com a senha do banco, wp-config.php, credenciais da AWS. Administrador faz
+  isso às vezes; invasor faz sempre. Por isso fica na triagem e entra no caso
+  quando outro alerta liga a mesma conta, sessão ou IP.
+level: medium
+stage: descoberta
+tags: [attack.credential_access, attack.t1552.001]
+detection:
+  pelo_terminal:
+    event_type: cred.file_read
+  pelo_site:
+    cmd_type: cred.file_read
+    # so o script que RESPONDEU (2xx) rodou o comando; 404 e sonda
+    http.status|gte: 200
+    http.status|lt: 300
+  condition: pelo_terminal or pelo_site
+group-by: [cmd]
+summary: "arquivo com senhas ou chaves lido: {cmd}"
+falsepositives:
+  - Administrador conferindo a configuração da aplicação
+response:
+  - Trocar as senhas e chaves desse arquivo se a leitura não foi de alguém da equipe

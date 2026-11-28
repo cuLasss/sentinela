@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import * as an from '../src/pipeline/analysis.js';
+import { createActorIndex } from '../src/security/entities.js';
 
 const SAMPLE = fileURLToPath(new URL('../../samples/ssh-bruteforce.log', import.meta.url));
 
@@ -136,4 +137,18 @@ test('so tentativas (jndi, sqli, traversal, injecao para IA) abrem caso suspeito
   assert.ok(!o.actors.some((x) => x.role === 'invasor'), 'quem so tentou nao e invasor');
   assert.deepEqual(o.cases[0]?.entities.access_ips, []);
   await done();
+});
+
+test('revisao: cinco senhas erradas de manha e o login certo a noite sao o admin, nao forca bruta', () => {
+  const t = Date.UTC(2026, 10, 24, 9, 0, 0);
+  const fail = (ip, ms) => ({ ts_ms: ms, ts: new Date(ms).toISOString(), event_type: 'auth.ssh.failed', src_ip: ip, user: 'deploy', kind: 'syslog', host: 'web-01' });
+  const ok = (ip, ms) => ({ ts_ms: ms, ts: new Date(ms).toISOString(), event_type: 'auth.ssh.accepted', src_ip: ip, user: 'deploy', auth_method: 'password', kind: 'syslog', host: 'web-01' });
+  const idx = createActorIndex();
+  for (let i = 0; i < 5; i++) idx.feed(fail('198.51.100.20', t + i * 30_000));
+  idx.feed(ok('198.51.100.20', t + 10 * 3_600_000)); // 10 h depois
+  for (let i = 0; i < 5; i++) idx.feed(fail('203.0.113.47', t + i * 2_000));
+  idx.feed(ok('203.0.113.47', t + 60_000)); // logo depois da rajada
+  const role = (ip) => idx.result().top.find((a) => a.ip === ip)?.role;
+  assert.equal(role('203.0.113.47'), 'invasor');
+  assert.notEqual(role('198.51.100.20'), 'invasor');
 });

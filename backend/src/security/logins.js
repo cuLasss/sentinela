@@ -13,6 +13,8 @@
  * por conveniencia.
  */
 
+import { SSHD_PROGRAM } from './normalize.js';
+
 const ACCEPTED = new Set(['auth.ssh.accepted', 'auth.ssh.root_accepted']);
 const MAX_SESSIONS = 5000;
 const MAX_COMMANDS = 200;
@@ -78,7 +80,7 @@ export function createLoginTracker() {
       }
 
       // fim do login: o mesmo PID do sshd que aceitou
-      if ((t === 'auth.ssh.disconnect' || (t === 'auth.session.closed' && ev.program === 'sshd')) && ev.pid !== null && ev.pid !== undefined) {
+      if ((t === 'auth.ssh.disconnect' || (t === 'auth.session.closed' && SSHD_PROGRAM.test(ev.program ?? ''))) && ev.pid !== null && ev.pid !== undefined) {
         const s = byPid.get(`${ev.host}|${ev.pid}`);
         if (s) close(s, ev, 'desconexao');
         return;
@@ -104,7 +106,8 @@ export function createLoginTracker() {
       for (const s of sessions) {
         if (!s.end_ts) s.end_reason = 'aberta_no_fim_do_lote';
         s.duration_s = s.end_ts ? Math.round((toMs(s.end_ts) - toMs(s.start_ts)) / 1000) : null;
-        s.suspicious = s.commands.filter((c) => c.level === 'err' || c.level === 'warning' || (c.stage && c.stage !== null)).length;
+        // "id", "crontab -e", "tar czf backup" tem fase mas sao rotina de admin: so o nivel conta
+        s.suspicious = s.commands.filter((c) => c.level === 'err' || c.level === 'warning').length;
         s.stages = [...new Set(s.commands.map((c) => c.stage).filter(Boolean))];
         s.ambiguous = s.commands.some((c) => c.ambiguous_login);
       }

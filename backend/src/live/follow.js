@@ -5,6 +5,8 @@
  * logrotate troca o arquivo: inode novo ou tamanho menor → recomeca do inicio
  * do novo) e nunca segura o arquivo aberto entre as voltas. Cada lote sai com o
  * numero ABSOLUTO da primeira linha: a evidencia clicavel rele o arquivo por ele.
+ * Depois de uma rotacao, o arquivo novo ganha outro nome de evidencia
+ * ("auth.log#2"): a linha 40 do arquivo de ontem nunca e confundida com a 40 do de hoje.
  *
  * Sem /var/log/auth.log (Debian 12+ so com journald), segue o journalctl.
  */
@@ -32,8 +34,9 @@ async function countLines(path, end) {
  * Segue um arquivo. `backfillBytes`: quanto do fim ja existente ler ao comecar
  * (contexto: a forca bruta que comecou antes do Sentinela ligar).
  */
-export function followFile(path, { onLines, backfillBytes = 4 << 20, pollMs = 1_000 } = {}) {
-  const stats = { source: path, file: basename(path), kind: 'arquivo', lines: 0, bytes: 0, rotations: 0, error: null, last_read: null };
+export function followFile(path, { onLines, backfillBytes = 4 << 20, pollMs = 1_000, name = basename(path) } = {}) {
+  const stats = { source: path, file: name, kind: 'arquivo', lines: 0, bytes: 0, rotations: 0, error: null, last_read: null };
+  const fileName = () => (stats.rotations ? `${name}#${stats.rotations + 1}` : name);
   let decoder = new StringDecoder('utf8');
   let rest = '';
   let position = 0;
@@ -100,7 +103,7 @@ export function followFile(path, { onLines, backfillBytes = 4 << 20, pollMs = 1_
               const firstLine = lineNo + 1;
               lineNo += parts.length;
               stats.lines += parts.length;
-              onLines(parts, { file: stats.file, firstLine });
+              onLines(parts, { file: fileName(), firstLine, source: path, generation: stats.rotations });
             }
           }
         } finally {

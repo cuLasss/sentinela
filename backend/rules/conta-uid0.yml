@@ -13,7 +13,7 @@ detection:
   uid0:
     event_type: privesc.uid0_account
 group-by: [host, target_user]
-summary: "conta {target_user} criada com UID 0 em {host} (comando executado por {user})"
+summary: "conta {target_user} criada com UID 0 em {host}{by}"
 falsepositives:
   - Praticamente nenhum em servidor moderno; confirme com o responsável mesmo assim
 response:

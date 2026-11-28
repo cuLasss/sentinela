@@ -3,15 +3,20 @@ id: web-shell
 status: stable
 description: >
   Requisição a um script com parâmetro de comando (?cmd=, ?exec=) respondida com
-  sucesso. Web shell é controle remoto do servidor pelo navegador.
+  sucesso (2xx). Web shell é controle remoto do servidor pelo navegador. Um site
+  que devolve a mesma página para qualquer caminho não conta (página padrão).
 level: critical
 stage: persistencia
 case_title: Invasão pelo site (web shell)
+# o script respondeu (2xx) a um comando: o acesso esta provado
+prova_acesso: sempre
 tags: [attack.persistence, attack.t1505.003]
 detection:
   shell:
     event_type: web.webshell
-    http.status|lt: 400
+    via: webshell
+    http.status|gte: 200
+    http.status|lt: 300
 group-by: [src_ip]
 summary: "{src_ip} rodou {count} comando(s) no servidor pelo navegador, via {endpoint} (último: {cmd})"
 falsepositives:

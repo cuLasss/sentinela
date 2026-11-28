@@ -7,15 +7,17 @@
  * muda: caso aberto, invasao comprovada, fase nova, dados saindo.
  *
  * Ao ligar, le o fim dos logs para ter contexto (a forca bruta que comecou antes)
- * SEM avisar de coisa velha. A cada 12 h o motor recomeca do fim dos logs — a
- * memoria fica limitada — e o notificador lembra o que ja avisou.
+ * SEM avisar de coisa velha — so do que aconteceu nos ultimos 15 min de log, que
+ * ainda e noticia. A cada 12 h o motor recomeca do fim dos logs — a memoria fica
+ * limitada — e o notificador lembra o que ja avisou. A evidencia de um arquivo
+ * que o logrotate girou vem da memoria recente, nunca do arquivo novo no disco.
  *
  * So le: nenhuma linha e alterada, nenhum comando e executado no servidor.
  */
 
 import { hostname } from 'node:os';
 import { existsSync, accessSync, constants } from 'node:fs';
-import { basename } from 'node:path';
+import { basename, dirname } from 'node:path';
 import * as an from '../pipeline/analysis.js';
 import { createEngine } from '../pipeline/engine.js';
 import { createLineParser } from '../pipeline/generic.js';
@@ -25,6 +27,13 @@ import { createNotifier, channelsFromEnv } from './notify.js';
 const TICK_MS = 2_000;
 const RESTART_MS = 12 * 3_600_000;
 const MAX_PENDING = 200_000;
+// linhas recentes de cada arquivo em memoria, para a evidencia de um arquivo que
+// o logrotate ja girou (no disco, o "auth.log" de agora e outro arquivo)
+const RING_LINES = 10_000;
+const GENERATIONS_KEPT = 2;
+// ao ligar: o que aconteceu nos ultimos 15 min de log ainda e noticia (o dono
+// instalou agora porque desconfiou); o resto do historico so ensina o contexto
+const FRESH_ON_BOOT_MS = 15 * 60_000;
 const CANDIDATES = ['/var/log/auth.log', '/var/log/secure', '/var/log/syslog', '/var/log/messages', '/var/log/nginx/access.log', '/var/log/apache2/access.log', '/var/log/httpd/access_log'];
 
 const readable = (p) => {
@@ -50,6 +59,12 @@ export function resolveSources(spec = 'auto') {
   return hasAuth ? { files, journal: false } : { files: files.filter((p) => !/syslog|messages/.test(p)), journal: true };
 }
 
+/** Nome de evidencia unico por arquivo: nginx/access.log e apache2/access.log nao viram o mesmo "access.log". */
+export function evidenceNames(paths) {
+  const base = paths.map((p) => basename(p));
+  return paths.map((p, i) => (base.filter((b) => b === base[i]).length > 1 ? `${basename(dirname(p))}/${base[i]}` : base[i]));
+}
+
 let current = null;
 
 export function startVigia({ sources = process.env.SENTINELA_VIGIA_FONTES || 'auto', channels = channelsFromEnv(), link = process.env.SENTINELA_PUBLIC_URL || null, name = process.env.SENTINELA_VIGIA_NOME || hostname(), minSeverity = process.env.SENTINELA_VIGIA_MIN || 'alta', backfillBytes = 4 << 20, pollMs = 1_000, tickMs = TICK_MS } = {}) {
@@ -58,9 +73,11 @@ export function startVigia({ sources = process.env.SENTINELA_VIGIA_FONTES || 'au
   if (!found.files.length && !found.journal) throw new Error('Nenhum log legível encontrado (adicione o usuário do Sentinela ao grupo adm)');
   const a = an.create({ name: `Vigia · ${name}`, origin: 'vigia' });
   a.status = 'live';
-  a.files = found.files.map((p) => ({ name: basename(p), path: p, bytes: 0, owned: false }));
+  const names = evidenceNames(found.files);
+  a.files = found.files.map((p, i) => ({ name: names[i], path: p, bytes: 0, owned: false }));
   a.parse_files = a.files;
   a.memory = found.journal ? { journald: new Map() } : {};
+  const generations = new Map(); // caminho → nomes de evidencia, do mais antigo ao atual
 
   const v = {
     a,
@@ -81,6 +98,8 @@ export function startVigia({ sources = process.env.SENTINELA_VIGIA_FONTES || 'au
     timer: null,
     restartTimer: null,
     generation: 0,
+    booting: true,
+    silentBefore: Infinity,
   };
   v.notifier = createNotifier({
     channels,
@@ -92,7 +111,35 @@ export function startVigia({ sources = process.env.SENTINELA_VIGIA_FONTES || 'au
     },
   });
 
-  const onLines = (lines, { file, firstLine }) => {
+  /** Guarda as linhas recentes (por geracao do arquivo) e aposenta a geracao girada. */
+  const remember = (file, source, firstLine, lines) => {
+    let mem = a.memory[file];
+    if (!mem) {
+      mem = a.memory[file] = new Map();
+      const gens = generations.get(source) ?? [];
+      if (!gens.includes(file)) {
+        // o arquivo do disco agora e a geracao nova: a antiga so responde pela memoria
+        for (const f of a.files) if (gens.includes(f.name)) f.path = null;
+        gens.push(file);
+        if (!a.files.some((f) => f.name === file)) a.files.push({ name: file, path: source, bytes: 0, owned: false });
+        while (gens.length > GENERATIONS_KEPT) {
+          const old = gens.shift();
+          delete a.memory[old];
+          a.files = a.files.filter((f) => f.name !== old);
+        }
+        generations.set(source, gens);
+        a.parse_files = a.files;
+      }
+    }
+    for (let i = 0; i < lines.length; i++) mem.set(firstLine + i, lines[i]);
+    while (mem.size > RING_LINES) mem.delete(mem.keys().next().value);
+  };
+
+  // `gen`: a volta do motor que pediu as linhas — uma leitura atrasada da volta
+  // anterior (antes do recomeco de 12 h) nao entra no motor novo
+  const linesFor = (gen) => (lines, { file, firstLine, source }) => {
+    if (gen !== v.generation) return;
+    if (source) remember(file, source, firstLine, lines);
     let parse = v.parsers.get(file);
     if (!parse) v.parsers.set(file, (parse = createLineParser(file)));
     parse.reset(firstLine - 1);
@@ -112,14 +159,16 @@ export function startVigia({ sources = process.env.SENTINELA_VIGIA_FONTES || 'au
     a.result = v.engine.result({ lines: { lines: v.lines, records: v.engine.stats().events, bytes: v.followers.reduce((s, f) => s + f.stats.bytes, 0) }, sources });
     an.rebuildContext(a);
     a.updated_at = new Date().toISOString();
-    // historico lido ao ligar: o notificador aprende, mas nao avisa
-    const msgs = v.notifier.update(a.context, { analysisId: a.id, silent: !v.live });
+    // historico lido ao ligar: o notificador aprende, mas so avisa o que e recente
+    const msgs = v.notifier.update(a.context, { analysisId: a.id, silentBefore: v.live ? null : v.silentBefore });
     v.notices.push(...msgs);
     if (v.notices.length > 50) v.notices.splice(0, v.notices.length - 50);
   }
 
-  function tick() {
+  function tick({ force = false } = {}) {
     a.touched_at = Date.now(); // o faxineiro de analises nunca leva o vigia
+    // lendo o historico: o motor espera o fim da leitura (para saber o que e recente)
+    if (v.booting && !force) return;
     if (!v.pending.length || !v.engine) return;
     const batch = v.pending.splice(0, v.pending.length).sort((x, y) => x.ts_ms - y.ts_ms);
     for (const ev of batch) v.engine.feed(ev);
@@ -128,17 +177,32 @@ export function startVigia({ sources = process.env.SENTINELA_VIGIA_FONTES || 'au
 
   async function boot() {
     const gen = ++v.generation;
+    v.booting = true;
     for (const f of v.followers) f.stop();
     v.followers = [];
     v.parsers.clear();
     v.pending.length = 0;
+    // motor novo, numeracao nova: a memoria e os nomes de geracao da volta anterior
+    // apontariam linhas de outro arquivo
+    generations.clear();
+    for (const k of Object.keys(a.memory)) if (k !== 'journald') delete a.memory[k];
+    a.memory.journald?.clear();
+    a.files = found.files.map((p, i) => ({ name: names[i], path: p, bytes: 0, owned: false }));
+    a.parse_files = a.files;
     v.engine = createEngine(an.guardRules());
     v.live = false;
-    for (const p of found.files) v.followers.push(followFile(p, { onLines, backfillBytes, pollMs }));
+    const onLines = linesFor(gen);
+    found.files.forEach((p, i) => v.followers.push(followFile(p, { onLines, backfillBytes, pollMs, name: names[i] })));
     if (found.journal) v.followers.push(followJournal({ onLines, since: '12 hours ago', memory: a.memory.journald }));
     await Promise.all(v.followers.map((f) => f.ready));
     if (gen !== v.generation) return;
-    tick();
+    // primeira vez: avisa o que aconteceu nos ultimos minutos do log lido; no recomeco
+    // de 12 h, nada (o que estava acontecendo ja foi avisado pela volta anterior)
+    let horizon = -Infinity;
+    for (const ev of v.pending) if (ev.ts_ms > horizon) horizon = ev.ts_ms;
+    v.silentBefore = gen === 1 && Number.isFinite(horizon) ? horizon - FRESH_ON_BOOT_MS : Infinity;
+    v.booting = false;
+    tick({ force: true });
     if (!a.context) snapshot();
     v.live = true;
   }

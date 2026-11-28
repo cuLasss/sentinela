@@ -241,6 +241,7 @@ export function compileRule(doc, source = 'regra') {
     mitre: mitreFromTags(doc.tags),
     summary: doc.summary ? String(doc.summary) : null,
     caseTitle: doc.case_title ? String(doc.case_title) : null,
+    accessProof: ['sempre', 'com_outro'].includes(doc.prova_acesso) ? doc.prova_acesso : null,
     falsepositives: doc.falsepositives ?? [],
     response: doc.response ?? [],
     window: correlation?.window ?? parseDuration(doc.dedup ?? '30m', `${where}.dedup`),
@@ -476,6 +477,8 @@ function finalizeAlert(a) {
   const r = a.rule;
   const evidence = [...a.head, ...a.marks, ...a.tail].filter((x, i, arr) => arr.indexOf(x) === i).sort((x, y) => x.ts_ms - y.ts_ms);
   const trigger = evidence.at(-1);
+  // quem RODOU o comando (sudo, web shell, cron): a linha do useradd diz so a conta criada
+  const executor = [...evidence].reverse().find((e) => e.via && e.user)?.user ?? null;
   const vars = {
     count: a.count.toLocaleString('pt-BR'),
     span: fmtSpan(a.last_ms - a.first_ms),
@@ -490,6 +493,7 @@ function finalizeAlert(a) {
     endpoint: trigger.http?.path?.split('?')[0] ?? '?',
     status: trigger.http?.status ?? '?',
     size: trigger.http ? fmtBytes(trigger.http.bytes ?? 0) : '?',
+    by: executor ? ` (comando executado por ${executor})` : '',
     ...Object.fromEntries(Object.entries(a.group).map(([k, v]) => [k, v])),
     ...a.vars,
   };
@@ -514,6 +518,7 @@ function finalizeAlert(a) {
     falsepositives: r.falsepositives,
     response: r.response,
     case_title: r.caseTitle,
+    access_proof: r.accessProof,
   };
 }
 
@@ -521,10 +526,12 @@ function finalizeAlert(a) {
 // Regras cujo alerta depende de a resposta do site ser de verdade: num site que
 // devolve 200 com a mesma pagina para qualquer caminho, "/shell.php?cmd=id → 200"
 // e so a pagina inicial de novo, nao um web shell.
-const NEEDS_REAL_RESPONSE = new Set(['web-shell', 'web-exploracao-com-sucesso', 'web-upload-executado', 'web-exfiltracao']);
+const NEEDS_REAL_RESPONSE = new Set(['web-shell', 'web-exploracao-com-sucesso', 'web-upload-executado', 'web-exfiltracao', 'credenciais-lidas', 'agendamento-malicioso']);
 
 function suppressCatchAll(al, catchAll) {
   if (!catchAll.size || !NEEDS_REAL_RESPONSE.has(al.rule_id)) return al;
+  // o mesmo comando visto tambem no terminal (sudo) nao depende da resposta do site
+  if (al.evidence.some((e) => !e.http)) return al;
   // o envio (POST) nao conta: o que precisa ser real e a resposta ao acesso
   const ok = al.evidence.filter((e) => e.http && e.http.method !== 'POST' && e.http.status >= 200 && e.http.status < 300);
   if (!ok.length || !ok.every((e) => catchAll.has(e.http.bytes))) return al;
@@ -539,25 +546,41 @@ function suppressCatchAll(al, catchAll) {
 
 // ─────────────────────────────── casos ────────────────────────────────────────
 
-// ACESSO provado: login aceito, comando que de fato rodou pelo web shell, dados
-// baixados. Estar no mesmo caso que um alerta alto nao faz de um IP "invasor".
-const ACCESS_TYPES = new Set(['auth.ssh.accepted', 'auth.ssh.root_accepted']);
-const provesAccess = (e) => !e.catch_all && (ACCESS_TYPES.has(e.event_type) || (e.event_type === 'web.webshell' && e.via === 'webshell' && e.http?.status < 400) || (e.event_type === 'web.exfil' && e.http?.status < 300));
+// ACESSO PROVADO e decisao da REGRA (campo prova_acesso no YAML), nao de "ter um
+// login aceito no caso": login de admin por chave nao e invasao. "sempre": a
+// regra prova sozinha (forca bruta que deu certo, web shell que respondeu
+// comando). "com_outro": so quando o caso ja tem outra prova (conta criada e usada).
+const ACCEPTED = new Set(['auth.ssh.accepted', 'auth.ssh.root_accepted']);
+const accessEvent = (e) => !e.catch_all && e.src_ip && (ACCEPTED.has(e.event_type) || (e.event_type === 'web.webshell' && e.via === 'webshell' && e.http?.status >= 200 && e.http?.status < 300));
+
+function accessIpsOf(members) {
+  const proven = members.filter((m) => m.access_proof === 'sempre' && !m.suppressed);
+  const backed = proven.length ? members.filter((m) => m.access_proof === 'com_outro') : [];
+  return [...new Set([...proven, ...backed].flatMap((m) => m.evidence.filter(accessEvent).map((e) => e.src_ip)))];
+}
 
 /**
  * Indicadores de comprometimento dentro de um comando: o IP ou dominio de onde
  * o invasor baixa as ferramentas. Dois alertas que falam com o mesmo servidor
  * externo sao a mesma operacao, mesmo sem IP de origem ou conta em comum.
+ * Dominio de hospedagem comum (github, repositorios de pacote, CDNs) NAO liga:
+ * o admin baixando do github e o invasor baixando do github nao sao um caso so.
  */
 const IOC_RE = /\b(?:https?|ftp):\/\/([a-z0-9.-]+)|\b((?:\d{1,3}\.){3}\d{1,3})\b/gi;
+const COMMON_HOSTS = /(?:^|\.)(?:github\.com|githubusercontent\.com|gitlab\.com|bitbucket\.org|pypi\.org|pythonhosted\.org|npmjs\.(?:org|com)|nodejs\.org|debian\.org|ubuntu\.com|canonical\.com|docker\.(?:com|io)|google\.com|googleapis\.com|gstatic\.com|microsoft\.com|amazonaws\.com|cloudfront\.net|cloudflare\.com|fastly\.net|akamai(?:hd)?\.net|letsencrypt\.org|nginx\.org|php\.net|wordpress\.org|getcomposer\.org|packagist\.org|rubygems\.org|golang\.org|go\.dev|sourceforge\.net|nodesource\.com|deb\.nodesource\.com|apache\.org)$/i;
 function iocs(cmd) {
   const out = [];
   for (const m of String(cmd ?? '').matchAll(IOC_RE)) {
     const v = (m[1] ?? m[2]).toLowerCase();
-    if (!isPrivateIp(v) && v !== 'localhost') out.push(v);
+    if (isPrivateIp(v) || v === 'localhost' || (m[1] && COMMON_HOSTS.test(v))) continue;
+    out.push(v);
   }
   return out;
 }
+
+// conta de servico (roda o site): o "sudo" dela no auth.log e o comando do web shell
+const SERVICE_ACCOUNT = /^(?:www-data|nginx|apache|httpd|nobody|daemon|php-fpm|tomcat\d*|node|caddy)$/;
+const SUDO_TYPES = new Set(['auth.sudo_denied', 'auth.sudo_fail', 'auth.sudo']);
 
 /** Chaves de entidade de um alerta: o que permite dizer "e a mesma historia". */
 function alertKeys(al) {
@@ -571,7 +594,7 @@ function alertKeys(al) {
     for (const ioc of iocs(ev.cmd)) keys.add(`ioc:${ioc}`);
     // o mesmo script malicioso do site, respondendo com sucesso, e a mesma porta
     // dos fundos — mesmo quando quem a usa chega de outro IP
-    if (ev.http && ev.http.status < 400 && ev.attack?.some((x) => x === 'webshell' || x === 'script_em_uploads')) keys.add(`script:${ev.http.path.split('?')[0]}`);
+    if (ev.http && ev.http.status >= 200 && ev.http.status < 300 && ev.attack?.some((x) => x === 'webshell' || x === 'script_em_uploads')) keys.add(`script:${ev.http.path.split('?')[0]}`);
   }
   for (const [k, v] of Object.entries(al.group)) if (['user', 'target_user', 'conta'].includes(k)) keys.add(`conta:${host}|${v}`);
   return keys;
@@ -593,6 +616,20 @@ function buildCases(alerts) {
       else owner.set(k, i);
     }
   });
+  // ligacao por tempo: o "?cmd=sudo ..." do web shell e o sudo da conta do site
+  // registrado no mesmo instante no auth.log sao o mesmo ato, visto de dois lados
+  const sudoBySvc = [];
+  attack.forEach((al, i) => {
+    for (const e of al.evidence) if (SUDO_TYPES.has(e.event_type) && SERVICE_ACCOUNT.test(e.user ?? '')) sudoBySvc.push([e.ts_ms, i]);
+  });
+  if (sudoBySvc.length) {
+    attack.forEach((al, i) => {
+      for (const e of al.evidence) {
+        if (e.via !== 'webshell' || !/\bsudo\b/.test(e.cmd ?? '')) continue;
+        for (const [ts, j] of sudoBySvc) if (Math.abs(ts - e.ts_ms) <= 5_000) union(i, j);
+      }
+    });
+  }
   const groups = new Map();
   attack.forEach((al, i) => {
     const root = find(i);
@@ -616,7 +653,7 @@ function buildCases(alerts) {
     const logins = [...new Set(evidence.flatMap((e) => [e.login_id, ...(e.login_ids ?? [])]).filter(Boolean))];
     // servidores externos citados nos comandos (de onde vem a ferramenta)
     const iocList = [...new Set(evidence.flatMap((e) => iocs(e.cmd)))].filter((v) => !ips.includes(v));
-    const accessIps = [...new Set(evidence.filter(provesAccess).map((e) => e.src_ip).filter(Boolean))];
+    const accessIps = accessIpsOf(members);
     cases.push({
       title: lead.case_title ?? lead.title,
       severity: Object.keys(SEVERITY_RANK).find((k) => SEVERITY_RANK[k] === top),

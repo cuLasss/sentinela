@@ -82,7 +82,7 @@ export const STAGE_LABEL = {
 // ─────────────────────────────── regex de formato ─────────────────────────────
 
 const SYSLOG_RE = /^([A-Za-z0-9][\w.-]*)\s+([A-Za-z0-9_][\w./@-]*?)(?:\[(\d+)\])?:\s+([\s\S]*)$/;
-const ACCESS_RE = /^(\S+) \S+ (\S+) \[[^\]]+\] "((?:[^"\\]|\\.)*)" (\d{3}) (\d+|-)(?: "((?:[^"\\]|\\.)*)" "((?:[^"\\]|\\.)*)")?/;
+const ACCESS_RE = /^(?:[\w.-]+:\d+ )?(\S+) \S+ (\S+) \[[^\]]+\] "((?:[^"\\]|\\.)*)" (\d{3}) (\d+|-)(?: "((?:[^"\\]|\\.)*)" "((?:[^"\\]|\\.)*)")?/;
 const IPV4 = /^(?:25[0-5]|2[0-4]\d|1?\d?\d)(?:\.(?:25[0-5]|2[0-4]\d|1?\d?\d)){3}$/;
 const isIp = (s) => Boolean(s) && (IPV4.test(s) || (/^[0-9a-f:]+$/i.test(s) && s.includes(':')));
 
@@ -112,7 +112,10 @@ const SSH_RULES = [
 const SUDO_CMD_RE = /^\s*(\S+) : (?:.*?; )?TTY=(\S+) ; PWD=(\S+) ; USER=(\S+) ; (?:.*?; )?COMMAND=(.+)$/;
 // a linha real de negacao TAMBEM traz TTY/PWD/USER/COMMAND — por isso estas
 // duas sao testadas antes da de comando executado
-const SUDO_FAIL_RE = /^\s*(\S+) : (\d+) incorrect password attempts?/;
+// "a password is required" = sudo -n sem senha em cache: o comando NAO rodou
+const SUDO_FAIL_RE = /^\s*(\S+) : (?:\d+ incorrect password attempts?|a password is required)/;
+// OpenSSH 9.8+ registra a sessao como "sshd-session" (e "sshd-auth" no 10)
+export const SSHD_PROGRAM = /^sshd(?:-session|-auth)?$/;
 const SUDO_DENY_RE = /^\s*(\S+) : (?:user NOT in sudoers|user NOT authorized on host|command not allowed)/;
 const SUDO_TRIED_RE = /COMMAND=(.+)$/;
 
@@ -122,26 +125,33 @@ const SUDO_TRIED_RE = /COMMAND=(.+)$/;
  * root duplicado, apagar rastro. Ordem: do mais grave pro mais brando.
  */
 const CMD_RULES = [
-  { type: 'exec.reverse_shell', re: /\/dev\/tcp\/|\bnc(?:at)?\b[^|;]*\s-[ec]\s|\bbash\s+-i\b|socket\.socket\(|\bmkfifo\b[\s\S]*\bnc\b/i, level: 'err' },
+  // shell reverso: a conexao de volta para o invasor. "bash -i" sozinho e um admin
+  // abrindo um shell; so conta com redirecionamento para a rede
+  { type: 'exec.reverse_shell', re: /\/dev\/(?:tcp|udp)\/|\bn(?:c|cat|etcat)\b[^|;\n]*(?:\s-\w*[ec]\w*\s|\s--(?:exec|sh-exec|lua-exec)\b)|\bbash\s+-i\b[^\n]*(?:>&|<&)|socket\.socket\(|\bIO::Socket::INET\b|\bperl\b[^\n]*\bsocket\s*\(|\bsocat\b[^\n]*\bexec:|\bfsockopen\s*\(|\bTCPSocket\.(?:open|new)\b|\bmkfifo\b[\s\S]*\bnc\b/i, level: 'err' },
   { type: 'privesc.uid0_account', re: /\b(?:useradd|adduser|usermod)\b[^\n]*(?:\s-o\b[^\n]*\s-u\s*0\b|\s-u\s*0\b)/i, level: 'err' },
-  // redirecionar a saida de um script para /var/log/app.log e rotina; sobrescrever
-  // o log do sistema (auth.log, wtmp...) ou edita-lo com sed/truncate/shred nao e
-  { type: 'defense.log_tamper', re: /(?:\bsed\s+-i\b|\btruncate\b|\bshred\b|\brm\s+-\w+)[^\n]*\/var\/log\/|>\s*\/var\/log\/(?:auth\.log|secure|syslog|messages|wtmp|btmp|lastlog|faillog|kern\.log|audit\/)|\bhistory\s+-c\b|\bunset\s+HISTFILE\b|\bHISTSIZE=0\b|\bjournalctl\b[^\n]*--(?:vacuum|rotate)/i, level: 'err' },
+  // so o log do SISTEMA (onde fica o rastro do invasor) conta: limpar o log da
+  // propria aplicacao (truncate /var/log/app/debug.log, saida de script para
+  // /var/log/app.log) e manutencao; journald so com corte para segundos/poucos KB
+  { type: 'defense.log_tamper', re: /(?:\bsed\s+-i\b|\btruncate\b|\bshred\b|\brm\s+-\w+|>\s*)[^\n]*\/var\/log\/(?:auth\.log|secure|syslog|messages|wtmp|btmp|lastlog|faillog|kern\.log|audit\/|journal\/)|\bhistory\s+-c\b|\bunset\s+HISTFILE\b|\bHISTSIZE=0\b|\bjournalctl\b[^\n]*--vacuum-(?:time=\d+s\b|size=\d+[kb]?\b|files=1\b)/i, level: 'err' },
   { type: 'defense.firewall_off', re: /\bufw\s+disable\b|\biptables\s+-F\b|\bsystemctl\s+(?:stop|disable)\s+(?:ufw|firewalld|fail2ban|auditd)\b/i, level: 'err' },
-  { type: 'persistence.ssh_key', re: /authorized_keys/i, level: 'err' },
+  // ESCREVER numa authorized_keys (porta dos fundos por chave); chmod/cat e higiene
+  { type: 'persistence.ssh_key', re: /(?:>>?|\btee\b|\bcp\b|\bmv\b|\binstall\b|\bsed\s+-i\b|\bcurl\b|\bwget\b)[^\n]*authorized_keys/i, level: 'err' },
   // INSTALAR um agendamento ("... | crontab -", gravar em /etc/cron.d): vem antes
   // do download porque a linha agendada costuma carregar o proprio curl
   { type: 'persistence.cron', re: /\|\s*crontab\s+-\s*$|\|\s*crontab\s*$|>>?\s*\/etc\/(?:crontab\b|cron\.d\/)|\/var\/spool\/cron\//i, level: 'err' },
   { type: 'exec.download', re: /\b(?:wget|curl|fetch|tftp|scp)\b[^\n]*\b(?:https?|ftp):\/\//i, level: 'warning' },
   { type: 'exec.tmp_binary', re: /\bchmod\b[^\n]*(?:\+x|\b[0-7]?[0-7][0-7][1357]\b)[^\n]*(?:\/tmp\/|\/dev\/shm\/|\/var\/tmp\/)/i, level: 'err' },
-  { type: 'privesc.sudo_group', re: /\b(?:usermod\s+-a?G\s+(?:sudo|wheel|root)|gpasswd\s+-a\s+\S+\s+(?:sudo|wheel))\b/i, level: 'err' },
+  // usermod -aG sudo x, usermod -a -G docker,wheel x, gpasswd -a x sudo, adduser x sudo
+  { type: 'privesc.sudo_group', re: /\busermod\b[^\n]*\s(?:-\w*G|--groups)[\s=]*(?:\S*,)?(?:sudo|wheel|admin|root)\b|\bgpasswd\s+(?:-a|--add)\s+\S+\s+(?:sudo|wheel|admin)\b|\b(?:adduser|addgroup)\s+(?!-)\S+\s+(?:sudo|wheel|admin)\b/i, level: 'err' },
   { type: 'persistence.account', re: /\b(?:useradd|adduser)\b/i, level: 'warning' },
-  // "crontab -l" so lista; editar, instalar ou apagar e que mexe no agendamento
-  { type: 'persistence.cron', re: /\bcrontab\b(?!\s+-l\b)|\/etc\/cron/i, level: 'warning' },
+  // "crontab -l" so lista; editar e rotina de admin (info): sinal forte e o
+  // agendamento que BAIXA algo (acima, nivel err)
+  { type: 'persistence.cron', re: /\bcrontab\b(?!\s+-l\b)|\/etc\/cron/i, level: 'info' },
   // senha do banco no .env, chave privada, shadow: o que o invasor le para ir alem
   { type: 'cred.file_read', re: /\b(?:cat|less|more|head|tail|strings|base64|xxd|grep|cp|scp)\b[^\n]*(?:\/\.env\b|wp-config\.php|\.aws\/credentials|\/id_(?:rsa|ecdsa|ed25519)\b|\/etc\/shadow\b|\.pgpass\b|\.my\.cnf\b|\.git-credentials\b|config\/database\.yml)/i, level: 'err' },
   // juntar dados num pacote (tar c..., zip, dump do banco) e o passo antes de leva-los
-  { type: 'collection.archive', re: /\btar\s+-?[a-z]*c[a-z]*\s|\bzip\s+-[a-z]*r|\b7za?\s+a\s|\bmysqldump\b|\bpg_dump(?:all)?\b/i, level: 'warning' },
+  // (backup do admin tambem e tar: nivel info — pelo web shell o evento ja e grave)
+  { type: 'collection.archive', re: /\btar\s+-?[a-z]*c[a-z]*\s|\bzip\s+-[a-z]*r|\b7za?\s+a\s|\bmysqldump\b|\bpg_dump(?:all)?\b/i, level: 'info' },
   { type: 'discovery.recon', re: /^(?:\/usr\/bin\/|\/bin\/)?(?:id|whoami|uname(?:\s+-a)?|hostname|w|last|cat\s+\/etc\/(?:passwd|os-release))\s*$/i, level: 'info' },
 ];
 
@@ -152,7 +162,10 @@ const PIPE_TO_SHELL_RE = /\|\s*(?:sudo\s+)?(?:ba|z|da)?sh\b/i;
 
 /** Nome da conta criada em "useradd [opcoes] nome": o ultimo argumento que nao e valor de opcao. */
 export function createdAccount(cmd) {
-  const tokens = String(cmd ?? '').trim().split(/\s+/);
+  const s = String(cmd ?? '');
+  // do proprio useradd ate o fim DESSE comando ("useradd -m bob && echo bob:x | chpasswd")
+  const at = s.search(/\b(?:useradd|adduser|usermod)\b/i);
+  const tokens = (at >= 0 ? s.slice(at) : s).split(/\s*(?:&&|\|\|?|;)\s*/)[0].trim().split(/\s+/);
   const takesValue = /^-[ugGdskcepKZ]$/; // opcoes do useradd que consomem o proximo argumento
   let name = null;
   for (let i = 1; i < tokens.length; i++) {
@@ -164,6 +177,15 @@ export function createdAccount(cmd) {
     if (!tk.startsWith('-')) name = tk;
   }
   return name;
+}
+
+/** A conta que o comando cria ou poe num grupo de administradores (null se nao for disso). */
+function accountOf(type, cmd) {
+  if (type === 'persistence.account' || type === 'privesc.uid0_account') return createdAccount(cmd);
+  if (type !== 'privesc.sudo_group') return null;
+  const s = String(cmd ?? '');
+  const g = /\bgpasswd\s+(?:-a|--add)\s+(\S+)/i.exec(s) ?? /\b(?:adduser|addgroup)\s+(?!-)(\S+)\s+(?:sudo|wheel|admin)\b/i.exec(s);
+  return g ? g[1] : createdAccount(s);
 }
 
 export function classifyCommand(cmd) {
@@ -180,7 +202,8 @@ export function classifyCommand(cmd) {
 const OTHER_PROGRAMS = [
   // useradd/groupadd/passwd escrevem no auth.log com o programa como "tag"
   { prog: /^(useradd|adduser)$/, re: /new user: name=([^,\s]+),\s*UID=(\d+)/, map: (m) => ({ type: Number(m[2]) === 0 ? 'privesc.uid0_account' : 'persistence.account', user: m[1], target_user: m[1], uid: Number(m[2]), level: Number(m[2]) === 0 ? 'err' : 'warning' }) },
-  { prog: /^(usermod|gpasswd)$/, re: /add '([^']+)' to (?:shadow )?group '(sudo|wheel|root|adm)'/, map: (m) => ({ type: 'privesc.sudo_group', user: m[1], level: 'err' }) },
+  // "adm" so da leitura de log (ferramentas de monitoramento entram nele): nao e admin
+  { prog: /^(usermod|gpasswd)$/, re: /add '([^']+)' to (?:shadow )?group '(sudo|wheel|root|admin)'/, map: (m) => ({ type: 'privesc.sudo_group', user: m[1], target_user: m[1], level: 'err' }) },
   { prog: /^(passwd|chpasswd|chage)$/, re: /password changed for (\S+)/, map: (m) => ({ type: 'account.password_change', user: m[1], level: 'warning' }) },
   { prog: /^systemd-logind$/, re: /New session (\S+) of user (\S+?)\.?$/, map: (m) => ({ type: 'auth.session.opened', user: m[2], session: m[1], level: 'info' }) },
   { prog: /^systemd-logind$/, re: /Removed session (\S+?)\.?$/, map: (m) => ({ type: 'auth.session.closed', session: m[1], level: 'info' }) },
@@ -191,13 +214,17 @@ const CRON_CMD_RE = /\((\S+)\) CMD \((.+)\)\s*$/;
 
 // ──────────────────────────────────── web ────────────────────────────────────
 
+// Cada padrao foi apertado contra trafego legitimo comum: "?q=" e busca, "?c=" e
+// rota de MVC, "redirect_to=https://" e o login do WordPress, "fields=a|id|b" e
+// API, "javascript:void(0)" e link de pagina
 const WEB_ATTACKS = [
-  ['webshell', /\.(?:php\d?|phtml|jspx?|aspx?)\?(?:cmd|exec|command|c|q|shell)=/i],
-  ['cmd_injection', /(?:;|\||`|\$\(|%3b|%7c)\s*(?:wget|curl|id|whoami|uname|cat|sh|bash|nc|ping)\b/i],
+  ['webshell', /\.(?:php\d?|phtml|jspx?|aspx?)\?(?:[^#]*?&)?(?:cmd|exec|command|shell)=/i],
+  ['cmd_injection', /(?:;|\||`|\$\(|%3b|%7c)\s*(?:(?:id|whoami|uname)(?=$|[\s;&)'"+]|%20|%26|%3b)|(?:wget|curl|cat|sh|bash|nc|ping)(?:\s|\+|%20)+\S)/i],
   ['traversal', /\.\.\/|\.\.\\|%2e%2e(?:%2f|\/|%5c)|\/etc\/passwd|\/proc\/self\/environ|win\.ini/i],
   ['sqli', /union(?:\s|\+|%20|\/\*\*\/)+(?:all(?:\s|\+|%20)+)?select|'\s*or\s*'?1'?\s*=\s*'?1|\bor\s+1\s*=\s*1\b|sleep\(\s*\d+\s*\)|benchmark\(|information_schema|extractvalue\(/i],
-  ['xss', /<script|%3cscript|onerror\s*=|javascript:|alert\(/i],
-  ['rfi', /=(?:https?|ftp|php|file|data|expect):\/\//i],
+  ['xss', /<script|%3cscript|\bon(?:error|load|mouseover|focus)\s*=|javascript:\s*(?:alert|prompt|confirm|eval|document\.|window\.|fetch)\b|<svg[^>]*\bon\w+\s*=|<img[^>]+\bon\w+\s*=/i],
+  // inclusao remota: so em parametro de "incluir arquivo" — ou com wrapper do PHP
+  ['rfi', /(?:^|[?&])(?:file|page|path|include|inc|template|load|doc|document|folder|root|pg|style|lang|mod|module|conf|dir|layout)=(?:https?|ftp):\/\/|(?:^|[=?&])(?:php|expect|zip|phar|glob|data):\/\//i],
   // script executavel servido de pasta de upload: o sinal classico de que um
   // envio de arquivo virou codigo rodando no servidor
   ['script_em_uploads', /\/(?:uploads?|arquivos|anexos|files|user-?content)\/[^?#]*\.(?:php\d?|phtml|phar|jspx?|aspx?|cgi)(?:$|[?#])/i],
@@ -205,13 +232,17 @@ const WEB_ATTACKS = [
 // o comando que viaja na URL de um web shell (?cmd=...): vira evento
 // classificavel. Lido da URL CRUA e decodificado depois: um "&" codificado
 // (%26) faz parte do comando, um "&" literal separa parametros
-const WEBSHELL_CMD_RE = /[?&](?:cmd|exec|command|c|shell)=([^&#]*)/i;
-// pacote de dados servido pelo site: backup, dump, arquivo compactado
+const WEBSHELL_CMD_RE = /[?&](?:cmd|exec|command|shell)=([^&#]*)/i;
+// pacote de dados servido pelo site: so quando o NOME entrega (arquivo oculto,
+// backup, dump) — catalogo.zip na pasta de uploads e download normal de site
 const ARCHIVE_RE = /\.(?:zip|tgz|tar|gz|bz2|xz|7z|rar|sql|bak|dump)$/i;
-const UPLOAD_DIR_RE = /\/(?:uploads?|arquivos|anexos|files|user-?content)\//i;
-const HIDDEN_FILE_RE = /\/\.[^/]+$/;
+const BACKUP_NAME_RE = /(?:^|[/_.-])(?:backup|bkp|bak|dump|database|db|sql|site|www|html|public_html|htdocs|export|full)(?:[_.-]|\d|$)/i;
 const MB = 1_048_576;
-const WEB_SCAN_RE = /\/(?:\.env\b|\.git\/|\.svn\/|\.aws\/|\.ssh\/|\.DS_Store|wp-login\.php|wp-admin|xmlrpc\.php|phpmyadmin|pma\/|adminer|actuator|server-status|vendor\/phpunit|cgi-bin\/|boaform|HNAP1|config\.(?:php|json|ya?ml)\b|backup\.(?:zip|sql|tar)|shell\.php|\.well-known\/security\.txt)/i;
+// wp-admin so nos scripts de instalacao (admin-ajax.php e de todo visitante de
+// WordPress); actuator e server-status contam, menos de sondas de saude (abaixo)
+const WEB_SCAN_RE = /\/(?:\.env\b|\.git\/|\.svn\/|\.aws\/|\.ssh\/|\.DS_Store|wp-login\.php|wp-admin\/(?:setup-config|install|upgrade)\.php|xmlrpc\.php|phpmyadmin|pma\/|adminer|actuator|server-status|vendor\/phpunit|cgi-bin\/|boaform|HNAP1|config\.(?:php|json|ya?ml)\b|backup\.(?:zip|sql|tar)|shell\.php|\.well-known\/security\.txt)/i;
+// sonda de saude e monitoramento (Kubernetes, balanceador, uptime): nao e varredura
+const HEALTH_UA = /kube-probe|ELB-HealthChecker|GoogleHC|Prometheus|Datadog|UptimeRobot|Pingdom|StatusCake|Zabbix|Nagios|Blackbox|Consul Health|HealthCheck/i;
 /** Caminho que so um robo de ataque procura (/.env, /.git, /wp-login.php...). */
 export const isSensitivePath = (p) => WEB_SCAN_RE.test(p ?? '');
 const CRAWLER_UA = /Googlebot|bingbot|DuckDuckBot|YandexBot|Baiduspider|Applebot|facebookexternalhit|Slurp|AhrefsBot|SemrushBot/i;
@@ -304,7 +335,10 @@ function applyType(ev, type, level) {
 function isExfilRoute(decoded, sensitive) {
   const q = decoded.indexOf('?');
   const route = q === -1 ? decoded : decoded.slice(0, q);
-  return ARCHIVE_RE.test(route) && (sensitive || UPLOAD_DIR_RE.test(route) || HIDDEN_FILE_RE.test(route));
+  if (!ARCHIVE_RE.test(route)) return false;
+  const name = route.slice(route.lastIndexOf('/') + 1);
+  // oculto (.d.tgz), com cara de backup/dump (site-backup.zip, db.sql) ou caminho sensivel
+  return sensitive || name.startsWith('.') || BACKUP_NAME_RE.test(name);
 }
 
 function normalizeWeb(ev, m) {
@@ -317,7 +351,9 @@ function normalizeWeb(ev, m) {
   const cls = uaClass(ua);
 
   ev.kind = 'web';
-  ev.src_ip = isIp(ip) ? ip : null;
+  // IPv4 mapeado em IPv6 (nginx/Node em dual-stack): "::ffff:203.0.113.10" e o IPv4
+  const addr = ip && ip.length > 7 && ip.charCodeAt(0) === 58 ? ip.replace(/^::ffff:(?=(?:\d{1,3}\.){3}\d{1,3}$)/i, '') : ip;
+  ev.src_ip = isIp(addr) ? addr : null;
   ev.user = remoteUser && remoteUser !== '-' ? remoteUser : null;
   ev.http = {
     method,
@@ -333,10 +369,12 @@ function normalizeWeb(ev, m) {
   for (const [label, re] of WEB_ATTACKS) if (re.test(decoded) || (decoded !== target && re.test(target))) attacks.push(label);
   if (!req && request && request !== '-') attacks.push('requisicao_malformada');
   ev.attack = attacks;
-  const sensitive = WEB_SCAN_RE.test(decoded);
+  // sonda de saude (kube-probe em /actuator/health) nao e varredura
+  const sensitive = WEB_SCAN_RE.test(decoded) && !(ua && HEALTH_UA.test(ua));
 
   if (attacks.includes('webshell')) {
-    applyType(ev, 'web.webshell', code < 400 ? 'err' : 'warning');
+    // so 2xx e resposta do script; 3xx (http→https, login) e 4xx nao provam nada
+    applyType(ev, 'web.webshell', code >= 200 && code < 300 ? 'err' : 'warning');
     // o comando executado pelo navegador e evidencia de primeira classe: vira
     // `cmd` e ganha a fase e a tecnica do que ele faz (descoberta, execucao...)
     const m = WEBSHELL_CMD_RE.exec(target);
@@ -348,6 +386,8 @@ function normalizeWeb(ev, m) {
       if (c) {
         const meta = EVENT_TYPES[c.type];
         ev.cmd_type = c.type;
+        const acct = accountOf(c.type, ev.cmd);
+        if (acct) ev.target_user = acct;
         if (meta?.stage) ev.stage = meta.stage;
         ev.mitre = [...new Set([...EVENT_TYPES['web.webshell'].mitre, ...(meta?.mitre ?? [])])];
       }
@@ -372,15 +412,24 @@ function normalizeWeb(ev, m) {
   }
 }
 
+// rsyslog junta mensagens identicas seguidas: "message repeated 5 times: [ Failed ...]"
+const REPEATED_RE = /^message repeated (\d+) times: \[\s?([\s\S]*?)\s?\]\s*$/;
+
 function normalizeSyslog(ev, m) {
-  const [, host, program, pid, text] = m;
+  const [, host, program, pid] = m;
+  let text = m[4];
+  const rep = REPEATED_RE.exec(text);
+  if (rep) {
+    text = rep[2];
+    ev.repeat = Number(rep[1]);
+  }
   ev.kind = 'syslog';
   ev.host = host;
   ev.program = program;
   ev.pid = pid ? Number(pid) : null;
   ev.text = text;
 
-  if (program === 'sshd') {
+  if (SSHD_PROGRAM.test(program)) {
     for (const [re, map] of SSH_RULES) {
       const r = re.exec(text);
       if (!r) continue;
@@ -410,12 +459,13 @@ function normalizeSyslog(ev, m) {
       Object.assign(ev, { user: r[1], tty: r[2], cwd: r[3], run_as: r[4], cmd: r[5].trim(), via: 'sudo' });
       const c = classifyCommand(ev.cmd);
       applyType(ev, c?.type ?? 'auth.sudo', c?.level ?? 'info');
-      if (c && (c.type === 'persistence.account' || c.type === 'privesc.uid0_account')) ev.target_user = createdAccount(ev.cmd);
+      const acct = c ? accountOf(c.type, ev.cmd) : null;
+      if (acct) ev.target_user = acct;
     }
     return;
   }
 
-  if (/^cron$/i.test(program)) {
+  if (/^crond?$/i.test(program)) {
     const r = CRON_CMD_RE.exec(text);
     if (r) {
       Object.assign(ev, { user: r[1], cmd: r[2].trim(), via: 'cron' });
@@ -453,7 +503,8 @@ export function normalizeEvent(ev) {
   const line = ev.line ?? ev.message;
 
   // access log comeca com o IP; so entao vale tentar a regex do formato
-  const web = /^[0-9a-f:.]+ /i.test(line) ? ACCESS_RE.exec(line) : null;
+  // access log comeca com o IP (ou "host:porta IP" no vhost_combined do Apache)
+  const web = /^(?:[\w.-]+:\d+ )?[0-9a-f:.]+ /i.test(line) ? ACCESS_RE.exec(line) : null;
   if (web) normalizeWeb(ev, web);
   else {
     const first = ev.multiline ? ev.message.split('\n', 1)[0] : ev.message;

@@ -148,7 +148,7 @@ export function detectLevel(text) {
 }
 
 const EXCEPTION_RE = /\b((?:[A-Za-z_]\w*\.)+\w*(?:Exception|Error|Fault))\b/;
-const MAX_LINE = 4000; // linha absurda (payload de ataque) nao vira string de MB na memoria
+const MAX_LINE = 16_384; // linha absurda (payload de ataque) nao vira string de MB na memoria
 const MAX_CONTINUATION = 40;
 
 // horario em ISO custa caro num milhao de linhas; linhas do mesmo segundo
@@ -204,6 +204,7 @@ function makeEvent({ ts_ms, level = null, message, line, file, line_no, multilin
     uid: null,
     cmd: null,
     cmd_type: null,
+    repeat: null,
     run_as: null,
     tty: null,
     cwd: null,

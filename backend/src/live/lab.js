@@ -35,6 +35,12 @@ const IDLE_ABORT_MS = 90_000; // ninguem olhando: encerra e libera a maquina
 const MAX_LAB_MS = 10 * 60_000;
 // ~130 MB por laboratorio rodando (medido): 4 cabem com folga ao lado de uma analise grande
 export const MAX_LABS = Number(process.env.SENTINELA_MAX_LABS ?? 4);
+// um visitante, no maximo dois ao mesmo tempo (duas abas comparando cenarios)
+const MAX_LABS_PER_CLIENT = Number(process.env.SENTINELA_MAX_LABS_POR_CLIENTE ?? 2);
+// telas assistindo o MESMO laboratorio
+const MAX_SUBS = 20;
+// cliente que nao le (aba em segundo plano, rede ruim): a fila dele nao cresce sem fim
+const MAX_BACKLOG = 1 << 20;
 const SEV = { info: 0, baixa: 1, media: 2, alta: 3, critica: 4 };
 
 // o que e acao de ataque na linha (a cor vermelha do terminal) — vem do
@@ -54,6 +60,9 @@ function kindOf(ev) {
 
 const labs = new Map();
 let seq = 0;
+// lugares reservados por quem esta comecando (o inicio le arquivos: e assincrono)
+let starting = 0;
+const startingBy = new Map();
 
 /** Amostragem justa de um fluxo sem guardar o fluxo (reservatorio). */
 function reservoir(size) {
@@ -87,7 +96,8 @@ export function describeLab(lab) {
     slow: lab.speedMode === 'auto' && currentSpeed(lab) === SPEEDS.lento,
     progress: lab.state === 'fim' ? 1 : Math.min(0.99, read / total),
     lines: lab.lines,
-    elapsed_ms: Date.now() - lab.started,
+    // terminado, o cronometro para no fim (nao segue contando na tela de quem chega depois)
+    elapsed_ms: (lab.endedAt ?? Date.now()) - lab.started,
     reason: lab.reason,
     first_alert_ms: lab.firstNoticeLatency,
   };
@@ -99,9 +109,21 @@ function currentSpeed(lab) {
   return lab.clock !== null && lab.clock < lab.slowUntil ? SPEEDS.lento : SPEEDS.rapido;
 }
 
+const writable = (res) => !res.writableEnded && !res.destroyed;
+
 function emit(lab, type, data) {
   const chunk = `data: ${JSON.stringify({ type, ...data })}\n\n`;
   for (const res of lab.subs) {
+    if (!writable(res)) {
+      lab.subs.delete(res);
+      continue;
+    }
+    if (res.writableLength > MAX_BACKLOG) {
+      // atrasou demais: derruba; o EventSource reconecta e recebe a foto inteira
+      lab.subs.delete(res);
+      res.destroy();
+      continue;
+    }
     try {
       res.write(chunk);
     } catch {
@@ -152,6 +174,8 @@ function snapshot(lab, final = false) {
     lab.notices.push(msg);
     emit(lab, 'aviso', { aviso: msg });
   }
+  // a latencia so mede a linha que chegou desde a ultima foto
+  lab.arrivals.clear();
   // diario da Guarda: o que ela decidiu NAO avisar, e por que. Duzentos alertas,
   // meia duzia de avisos — essa diferenca e a disciplina contra ruido
   for (const al of ctx.alerts) {
@@ -219,6 +243,7 @@ async function tick(lab) {
   try {
     lab.a.touched_at = Date.now();
     const head = await peek(lab);
+    if (lab.state === 'fim') return; // encerrado enquanto lia
     if (lab.clock === null) lab.clock = head ? head.ts_ms : Date.now();
     const target = lab.clock + currentSpeed(lab) * TICK_MS;
     const wall = Date.now();
@@ -232,6 +257,7 @@ async function tick(lab) {
     let high = lab.engine.highAlerts();
     for (;;) {
       const ev = await peek(lab);
+      if (lab.state === 'fim') return;
       if (!ev || ev.ts_ms > target || fed >= MAX_FEED_PER_TICK) break;
       lab.bi += 1;
       // na tela, a linha sem o carimbo de data (a hora ja tem coluna propria)
@@ -308,13 +334,15 @@ async function finish(lab, reason, shown = []) {
   clearInterval(lab.timer);
   lab.state = 'fim';
   lab.reason = reason;
+  lab.endedAt = Date.now();
   // abandonado no meio: fecha os arquivos que ficaram abertos
   if (!lab.exhausted) {
     for (const o of lab.opened) await o.batches.return?.().catch(() => {});
     await lab.it.return?.().catch(() => {});
   }
   try {
-    snapshot(lab, true);
+    // encerrado por quem saiu da tela: a analise vai embora, a foto final seria trabalho jogado fora
+    if (reason !== 'encerrado') snapshot(lab, true);
     lab.a.status = 'ready';
     lab.a.updated_at = new Date().toISOString();
     lab.a.progress = { ...lab.a.progress, stage: 'pronto', lines: lab.lines, elapsed_ms: Date.now() - lab.started };
@@ -323,7 +351,7 @@ async function finish(lab, reason, shown = []) {
     lab.a.error = err.message;
   }
   emit(lab, 'fim', { lab: describeLab(lab), linhas: shown, contadores: counters(lab), motivo: reason });
-  for (const res of lab.subs) res.end();
+  for (const res of lab.subs) if (writable(res)) res.end();
   lab.subs.clear();
   // o laboratorio sai da memoria; a analise fica (relatorio, evidencias) ate expirar
   // o motor e os leitores saem da memoria ja (~130 MB); a analise final fica leve
@@ -339,22 +367,49 @@ async function finish(lab, reason, shown = []) {
   setTimeout(() => labs.delete(lab.id), 10 * 60_000).unref();
 }
 
-export async function startLab(scenarioId = 'invasao-pelo-site') {
-  const running = [...labs.values()].filter((l) => l.state !== 'fim').length;
-  if (running >= MAX_LABS) throw Object.assign(new Error('O laboratório está cheio agora. Tente de novo em um minuto.'), { status: 503 });
+export async function startLab(scenarioId = 'invasao-pelo-site', { owner = null } = {}) {
+  // a vaga e reservada ANTES de qualquer espera: dez cliques ao mesmo tempo nao
+  // passam todos pela conta de "ainda cabe"
+  if (labCount() + starting >= MAX_LABS) throw Object.assign(new Error('O laboratório está cheio agora. Tente de novo em um minuto.'), { status: 503 });
+  if (owner) {
+    const mine = [...labs.values()].filter((l) => l.owner === owner && l.state !== 'fim').length + (startingBy.get(owner) ?? 0);
+    if (mine >= MAX_LABS_PER_CLIENT) throw Object.assign(new Error('Você já tem dois laboratórios rodando. Feche uma aba (ou espere um terminar) e tente de novo.'), { status: 429 });
+  }
   const { scenario, paths } = scenarioPaths(scenarioId);
-  const a = an.create({ name: `Ao vivo: ${scenario.title}`, origin: 'laboratorio' });
-  for (const p of paths) await an.addServerFile(a, p);
-  a.parse_files = a.files; // cenarios nao tem .zip
-  a.status = 'live';
-  a.progress = { ...a.progress, stage: 'ao vivo', started_at: Date.now() };
+  starting += 1;
+  if (owner) startingBy.set(owner, (startingBy.get(owner) ?? 0) + 1);
+  let a = null;
   const opened = [];
-  for (const f of a.files) opened.push(await openSource(f.path));
+  try {
+    a = an.create({ name: `Ao vivo: ${scenario.title}`, origin: 'laboratorio', owner });
+    for (const p of paths) await an.addServerFile(a, p);
+    a.parse_files = a.files; // cenarios nao tem .zip
+    a.status = 'live';
+    a.progress = { ...a.progress, stage: 'ao vivo', started_at: Date.now() };
+    for (const f of a.files) opened.push(await openSource(f.path));
+    return launch(a, { scenarioId, scenario, opened, owner });
+  } catch (err) {
+    for (const o of opened) await o.batches.return?.().catch(() => {});
+    if (a) await an.remove(a.id);
+    throw err;
+  } finally {
+    starting -= 1;
+    if (owner) {
+      const n = (startingBy.get(owner) ?? 1) - 1;
+      if (n > 0) startingBy.set(owner, n);
+      else startingBy.delete(owner);
+    }
+  }
+}
+
+function launch(a, { scenarioId, scenario, opened, owner }) {
   const stream = opened.length === 1 ? opened[0].batches : an.mergeBatches(opened.map((o) => o.batches), 1024);
   const engine = createEngine(an.guardRules());
   const lab = {
     id: a.id,
     a,
+    owner,
+    endedAt: null,
     scenarioId,
     scenario,
     opened,
@@ -409,16 +464,35 @@ export function getLab(id) {
   return lab;
 }
 
+export const canSubscribe = (lab) => lab.state === 'fim' || lab.subs.size < MAX_SUBS;
+
 /** Quem conecta (ou reconecta) recebe a foto inteira e depois os incrementos. */
 export function subscribe(lab, res) {
-  res.write(`data: ${JSON.stringify({ type: 'estado', lab: describeLab(lab), linhas: lab.recent, view: lab.view, avisos: lab.notices, notas: lab.notes, contadores: counters(lab) })}\n\n`);
-  if (lab.state === 'fim') return res.end();
+  res.on('error', () => {});
+  const send = (obj) => writable(res) && res.write(`data: ${JSON.stringify(obj)}\n\n`);
+  send({ type: 'estado', lab: describeLab(lab), linhas: lab.recent, view: lab.view, avisos: lab.notices, notas: lab.notes, contadores: counters(lab) });
+  if (lab.state === 'fim') {
+    // chegou depois do fim (recarregou a pagina): a tela fecha como fechou para os outros
+    send({ type: 'fim', lab: describeLab(lab), linhas: [], contadores: counters(lab), motivo: lab.reason });
+    return res.end();
+  }
   lab.subs.add(res);
   lab.idleSince = null;
   res.on('close', () => lab.subs.delete(res));
 }
 
-export function control(lab, { acao, valor } = {}) {
+export async function control(lab, { acao, valor } = {}, { client = null } = {}) {
+  // quem fecha a tela (ou troca de cenario) libera a maquina na hora, sem esperar o
+  // faxineiro. Terminado, fica: o relatorio daquele laboratorio continua abrindo
+  if (acao === 'encerrar') {
+    if (lab.owner && client && lab.owner !== client) throw Object.assign(new Error('Só quem abriu o laboratório pode encerrá-lo.'), { status: 403 });
+    if (lab.state !== 'fim') {
+      await finish(lab, 'encerrado');
+      labs.delete(lab.id);
+      await an.remove(lab.id);
+    }
+    return describeLab(lab);
+  }
   if (lab.state === 'fim') return describeLab(lab);
   if (acao === 'pausar' && lab.state === 'tocando') lab.state = 'pausado';
   else if (acao === 'tocar' && lab.state === 'pausado') lab.state = 'tocando';

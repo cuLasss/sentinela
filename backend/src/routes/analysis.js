@@ -13,6 +13,7 @@ import { listScenarios, scenarioPaths } from '../demo/scenarios.js';
 import { VERDICT_LABEL } from '../pipeline/context.js';
 import { buildRuleReport } from '../report/deterministic.js';
 import { auditReport } from '../ai/report-quality.js';
+import { openSse } from './sse.js';
 
 const ok = (res, data) => res.json({ ok: true, ...data });
 const fail = (res, code, message) => res.status(code).json({ ok: false, error: message });
@@ -21,6 +22,8 @@ export const PUBLIC_DEMO = process.env.SENTINELA_PUBLIC_DEMO === '1';
 const MAX_UPLOAD_MB = Number(process.env.SENTINELA_MAX_UPLOAD_MB ?? (PUBLIC_DEMO ? 50 : 4096));
 const MAX_RUNS = Math.max(1, Number(process.env.SENTINELA_MAX_RUNS ?? 2));
 const MAX_ANALYSES = Number(process.env.SENTINELA_MAX_ANALYSES ?? (PUBLIC_DEMO ? 40 : 500));
+// na demonstracao publica, um visitante nao ocupa a maquina de todos
+export const MAX_PER_CLIENT = Number(process.env.SENTINELA_MAX_POR_CLIENTE ?? (PUBLIC_DEMO ? 6 : Infinity));
 
 /**
  * SSE com batimento: proxies (Cloudflare incluso) derrubam conexao ociosa por
@@ -28,15 +31,7 @@ const MAX_ANALYSES = Number(process.env.SENTINELA_MAX_ANALYSES ?? (PUBLIC_DEMO ?
  * haver silencio; o comentario ": ping" a cada 15 s mantem o canal vivo.
  */
 function sse(res) {
-  res.writeHead(200, {
-    'Content-Type': 'text/event-stream',
-    'Cache-Control': 'no-cache, no-transform',
-    Connection: 'keep-alive',
-    'X-Accel-Buffering': 'no',
-  });
-  const beat = setInterval(() => res.write(': ping\n\n'), 15_000);
-  res.on('close', () => clearInterval(beat));
-  return (obj) => res.write(`data: ${JSON.stringify(obj)}\n\n`);
+  return openSse(res).send;
 }
 
 // Fila de processamento: no maximo MAX_RUNS analises lendo arquivo ao mesmo
@@ -80,9 +75,16 @@ function withAnalysis(handler) {
   };
 }
 
-const capacityGuard = (res) => {
-  if (an.count() >= MAX_ANALYSES) {
-    fail(res, 503, 'Muitas análises abertas agora. Tente de novo em alguns minutos.');
+/** Lugar livre na maquina e na cota de quem pede (demonstracao publica). */
+export function capacityError(owner) {
+  if (an.count() >= MAX_ANALYSES) return { code: 503, message: 'Muitas análises abertas agora. Tente de novo em alguns minutos.' };
+  if (owner && an.countByOwner(owner) >= MAX_PER_CLIENT) return { code: 429, message: `Você já tem ${MAX_PER_CLIENT} análises abertas. Elas expiram sozinhas em até 30 minutos sem uso — ou feche uma aba e tente de novo.` };
+  return null;
+}
+const capacityGuard = (req, res) => {
+  const err = capacityError(req.clientId);
+  if (err) {
+    fail(res, err.code, err.message);
     return false;
   }
   return true;
@@ -106,10 +108,10 @@ export function mountAnalysisRoutes(app) {
 
   /** Cenario de demonstracao: pipeline real, sobre logs sinteticos do repositorio. */
   app.post('/api/analysis/demo', async (req, res) => {
-    if (!capacityGuard(res)) return;
+    if (!capacityGuard(req, res)) return;
     try {
       const { scenario, paths } = scenarioPaths(String(req.body?.scenario ?? 'servidor-web-comprometido'));
-      const a = an.create({ name: scenario.title, origin: 'demo' });
+      const a = an.create({ name: scenario.title, origin: 'demo', owner: req.clientId });
       for (const p of paths) await an.addServerFile(a, p, { owned: false });
       enqueue(a);
       ok(res, { analysis: an.describe(a) });
@@ -120,8 +122,8 @@ export function mountAnalysisRoutes(app) {
 
   /** Upload multipart em streaming: cada arquivo vai direto pro disco. */
   app.post('/api/analysis', (req, res) => {
-    if (!capacityGuard(res)) return;
-    const a = an.create({ name: String(req.query.name ?? '').slice(0, 80) || undefined, origin: 'upload' });
+    if (!capacityGuard(req, res)) return;
+    const a = an.create({ name: String(req.query.name ?? '').slice(0, 80) || undefined, origin: 'upload', owner: req.clientId });
     let bb;
     try {
       bb = busboy({ headers: req.headers, limits: { fileSize: MAX_UPLOAD_MB * 1024 ** 2, files: 50, fields: 5 } });

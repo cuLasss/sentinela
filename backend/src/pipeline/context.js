@@ -96,13 +96,15 @@ export const VERDICT_LABEL = {
   sem_sinal: 'Sem sinal de incidente',
 };
 
-export function buildIncidentContext(result, { budgetTokens = 12_000, environment = {} } = {}) {
+export function buildIncidentContext(result, { budgetTokens = 12_000, environment = {}, ids = { seq: 0 } } = {}) {
   const { totals, sources, groups, actors, logins, bursts, notable = [], injections = [], window, alerts = [], cases = [], alerts_by_rule = [] } = result;
 
   // ── evidencia: id estavel por evento (rebuild reaproveita o mesmo id) ──
+  // `ids` vive na analise: no ao vivo, um evento que saiu do contexto nao
+  // devolve o numero dele — ev_00012 nunca passa a ser outra linha
   const evidence = {};
   const events = {};
-  let seq = 0;
+  let seq = ids.seq ?? 0;
   const retained = [
     ...actors.top.flatMap((a) => [...a.samples, a.ssh.last_fail].filter(Boolean)),
     ...logins.sessions.flatMap((s) => [s.start_event, ...s.commands, s.end_event].filter(Boolean)),
@@ -112,7 +114,7 @@ export function buildIncidentContext(result, { budgetTokens = 12_000, environmen
     ...alerts.flatMap((al) => al.evidence ?? []),
   ];
   for (const ev of retained) {
-    const m = /^ev_(\d{5})$/.exec(ev.event_id ?? '');
+    const m = /^ev_(\d{5,})$/.exec(ev.event_id ?? '');
     if (m) seq = Math.max(seq, Number(m[1]));
   }
   const tag = (ev) => {
@@ -126,6 +128,7 @@ export function buildIncidentContext(result, { budgetTokens = 12_000, environmen
   // relatorio fica legivel ("ev_00031 vem depois de ev_00012")
   const byTime = (x, y) => x.ts_ms - y.ts_ms || x.raw_ref.line_no - y.raw_ref.line_no;
   for (const ev of [...new Set(retained)].sort(byTime)) tag(ev);
+  ids.seq = seq;
 
   const roleOf = new Map(actors.top.map((a) => [a.ip, a.role]));
   const assessment = assess({ actors, logins, bursts, alerts, cases });
