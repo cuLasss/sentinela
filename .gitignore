@@ -1,0 +1,48 @@
+node_modules/
+dist/
+build/
+.vite/
+
+# Segredos — nada disto pode entrar no repo.
+# O SDD secao 14 e o README ja dizem "nao versionar chaves"; aqui e onde isso vira
+# garantia em vez de intencao.
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+id_rsa*
+id_ed25519*
+*.ppk
+
+# Logs reais coletados de servidor: podem conter IP de cliente, token em URL,
+# header de autorizacao. Amostra pro repo so sintetica.
+samples/real/
+*.log
+!samples/**/*.log
+
+# Bundles gerados: carregam hostname, IP e conteudo de log do host analisado.
+bundles/
+*.bundle.json
+
+.DS_Store
+Thumbs.db
+*.local
+.idea/
+.vscode/
+
+# referencia puxada do servidor (codigo de terceiros) e artefatos de captura
+.ref/
+shots/
+
+# Insumos do hackathon (Trilha A): ~500 MB de traces + docx + zip.
+# Sao dados de cliente (ambiente do cliente) e nao cabem no git. Cada um baixa do Drive.
+Trilha A*/
+Trilha A*.zip
+events-merged.json
+
+# perfis de servidor salvos + segredo de cifra local: nunca versionar
+backend/data/
+
+# rascunho local (geracao de PDF, artefatos temporarios)
+tmp/

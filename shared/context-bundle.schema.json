@@ -1,0 +1,232 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/sua-org/sentinela/shared/context-bundle.schema.json",
+  "title": "IncidentContextBundle",
+  "description": "Contrato entre o Dashboard (produtor) e o Agente de IA (consumidor). O dashboard conecta via SSH, coleta, normaliza e REDUZ os logs de uma janela temporal; o agente recebe este objeto e reconstroi a timeline / aponta a causa raiz. Nenhuma das pontas precisa do codigo da outra: mockem este JSON.",
+  "type": "object",
+  "required": ["schema_version", "collected_at", "server", "resources", "window", "sources", "events"],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": { "const": "1.0" },
+    "collected_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "UTC ISO8601. Momento da coleta."
+    },
+
+    "server": {
+      "type": "object",
+      "description": "Fingerprint da maquina. Coletado 1x por conexao e reusado — e o bloco ESTAVEL do prompt, onde entra o cache breakpoint.",
+      "required": ["host", "hostname", "os", "kernel", "arch", "cpu_count", "uptime_s", "timezone"],
+      "additionalProperties": false,
+      "properties": {
+        "host": { "type": "string", "description": "IP ou DNS usado na conexao" },
+        "hostname": { "type": "string" },
+        "os": { "type": "string", "description": "PRETTY_NAME do /etc/os-release" },
+        "os_id": { "type": "string", "description": "ID do os-release: debian, ubuntu, rhel..." },
+        "kernel": { "type": "string" },
+        "arch": { "type": "string" },
+        "cpu_count": { "type": "integer" },
+        "uptime_s": { "type": "integer" },
+        "timezone": {
+          "type": "string",
+          "description": "IANA, ex America/Sao_Paulo. CRITICO: o journald imprime em hora local, o bundle guarda UTC."
+        },
+        "utc_offset_min": { "type": "integer" },
+        "virtualization": { "type": ["string", "null"] },
+        "capabilities": {
+          "type": "object",
+          "description": "O que existe na maquina (systemd, journald, docker, nginx...). Determina quais fontes de log sao possiveis.",
+          "additionalProperties": { "type": "boolean" }
+        },
+        "services_running": {
+          "type": "array",
+          "description": "Units systemd ativas (nome curto).",
+          "items": { "type": "string" }
+        },
+        "units_failed": {
+          "type": "array",
+          "description": "Units em estado failed NO MOMENTO da coleta. Sinal forte de causa raiz.",
+          "items": { "type": "string" }
+        },
+        "listening_ports": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["port", "proto"],
+            "properties": {
+              "port": { "type": "integer" },
+              "proto": { "type": "string", "enum": ["tcp", "udp"] },
+              "process": { "type": ["string", "null"] }
+            }
+          }
+        }
+      }
+    },
+
+    "resources": {
+      "type": "object",
+      "description": "Snapshot de recursos no momento da coleta.",
+      "required": ["mem_total_kb", "mem_available_kb", "load"],
+      "additionalProperties": false,
+      "properties": {
+        "mem_total_kb": { "type": "integer" },
+        "mem_available_kb": { "type": "integer" },
+        "mem_used_pct": { "type": "number" },
+        "swap_total_kb": { "type": "integer" },
+        "swap_used_kb": { "type": "integer" },
+        "load": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
+        "cpu_used_pct": { "type": ["number", "null"] },
+        "disks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["mount", "used_pct"],
+            "properties": {
+              "mount": { "type": "string" },
+              "filesystem": { "type": "string" },
+              "size_kb": { "type": "integer" },
+              "used_kb": { "type": "integer" },
+              "used_pct": { "type": "number" },
+              "inodes_used_pct": { "type": ["number", "null"] }
+            }
+          }
+        },
+        "top_processes": {
+          "type": "array",
+          "description": "Top por memoria e por CPU. Ajuda a correlacionar OOM e spike de carga.",
+          "items": {
+            "type": "object",
+            "required": ["pid", "command"],
+            "properties": {
+              "pid": { "type": "integer" },
+              "user": { "type": "string" },
+              "cpu_pct": { "type": "number" },
+              "mem_pct": { "type": "number" },
+              "rss_kb": { "type": "integer" },
+              "command": { "type": "string" }
+            }
+          }
+        }
+      }
+    },
+
+    "window": {
+      "type": "object",
+      "description": "Janela temporal analisada. SEMPRE UTC no bundle; o dashboard converte a partir do que o usuario digitou na TZ do servidor.",
+      "required": ["from", "to"],
+      "additionalProperties": false,
+      "properties": {
+        "from": { "type": "string", "format": "date-time" },
+        "to": { "type": "string", "format": "date-time" },
+        "requested_by_user": {
+          "type": ["string", "null"],
+          "description": "Texto cru do usuario, ex: ontem as 14h"
+        },
+        "baseline": {
+          "type": ["object", "null"],
+          "description": "Janela de referencia (mesmo tamanho, deslocada) usada pra decidir o que e ANOMALIA. Sem baseline, tudo parece anormal.",
+          "properties": {
+            "from": { "type": "string", "format": "date-time" },
+            "to": { "type": "string", "format": "date-time" }
+          }
+        }
+      }
+    },
+
+    "sources": {
+      "type": "array",
+      "description": "Fontes descobertas DINAMICAMENTE (nao assuma /var/log/auth.log — em Debian 13 ele nao existe). Serve de prova de cobertura: o agente sabe o que foi e o que NAO foi olhado.",
+      "items": {
+        "type": "object",
+        "required": ["id", "kind", "lines_scanned", "lines_kept"],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "ex: journald:nginx.service, file:/var/log/nginx/error.log"
+          },
+          "kind": { "type": "string", "enum": ["journald", "file", "docker", "command"] },
+          "unit": { "type": ["string", "null"] },
+          "path": { "type": ["string", "null"] },
+          "lines_scanned": { "type": "integer", "description": "Quanto existia na janela." },
+          "lines_kept": {
+            "type": "integer",
+            "description": "Quanto sobreviveu a reducao. lines_scanned/lines_kept = taxa de compressao."
+          },
+          "truncated": {
+            "type": "boolean",
+            "description": "true = bateu no limite e foi cortado. O agente PRECISA saber disso pra nao afirmar cobertura total."
+          },
+          "error": {
+            "type": ["string", "null"],
+            "description": "Fonte existia mas falhou (permissao, binario ausente). Nunca omita silenciosamente."
+          }
+        }
+      }
+    },
+
+    "events": {
+      "type": "array",
+      "description": "Eventos normalizados, agrupados por assinatura e ranqueados. Este e o payload que vai pro modelo — NAO e log cru.",
+      "items": {
+        "type": "object",
+        "required": ["ts", "source", "severity", "message", "count", "signature"],
+        "additionalProperties": false,
+        "properties": {
+          "ts": {
+            "type": "string",
+            "format": "date-time",
+            "description": "UTC. Primeira ocorrencia do grupo."
+          },
+          "ts_last": {
+            "type": ["string", "null"],
+            "format": "date-time",
+            "description": "Ultima ocorrencia. Igual a ts quando count vale 1."
+          },
+          "source": { "type": "string", "description": "id da fonte correspondente em sources[]" },
+          "unit": { "type": ["string", "null"] },
+          "severity": {
+            "type": "string",
+            "enum": ["emerg", "alert", "crit", "err", "warning", "notice", "info", "debug"]
+          },
+          "message": {
+            "type": "string",
+            "description": "Mensagem representativa do grupo (primeira ocorrencia, sem mascarar)."
+          },
+          "signature": {
+            "type": "string",
+            "description": "Template com variaveis mascaradas (<NUM>, <IP>, <UUID>, <PATH>, <USER>). Chave do agrupamento."
+          },
+          "event_type": {
+            "type": ["string", "null"],
+            "description": "Tipo semantico, mesmo vocabulario do CanonicalEvent do SDD (secao 9.1): auth.ssh.failed, kernel.oom_kill, web.upstream_failed, systemd.unit_failed... null quando nao classificado. Define tambem um PISO de severidade, porque a fonte subestima (o journald marca falha de auth do sshd como info)."
+          },
+          "count": { "type": "integer", "minimum": 1, "description": "Ocorrencias na janela." },
+          "baseline_count": {
+            "type": ["integer", "null"],
+            "description": "Ocorrencias da MESMA assinatura na janela de baseline. 0 = evento NOVO, forte candidato a causa raiz."
+          },
+          "novelty": {
+            "type": ["number", "null"],
+            "description": "0..1. Quao anomalo em relacao ao baseline. 1 = nunca visto antes."
+          },
+          "pid": { "type": ["integer", "null"] }
+        }
+      }
+    },
+
+    "reduction": {
+      "type": "object",
+      "description": "Prestacao de contas da reducao. Vira uma linha no prompt pro modelo saber que nao esta vendo tudo.",
+      "additionalProperties": false,
+      "properties": {
+        "total_lines_scanned": { "type": "integer" },
+        "total_events_out": { "type": "integer" },
+        "compression_ratio": { "type": "number" },
+        "dropped_below_severity": { "type": ["string", "null"] },
+        "notes": { "type": "array", "items": { "type": "string" } }
+      }
+    }
+  }
+}

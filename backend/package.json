@@ -1,0 +1,30 @@
+{
+  "name": "sentinela-backend",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Dashboard SSH + coletor/redutor de contexto de incidente + proxy BYOK pra Claude",
+  "scripts": {
+    "dev": "node --watch src/server.js",
+    "start": "node src/server.js",
+    "test": "node --check src/server.js && node --test test/*.test.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^0.71.0",
+    "busboy": "^1.6.0",
+    "cors": "^2.8.5",
+    "express": "^4.21.2",
+    "mongodb": "^7.5.0",
+    "node-stream-zip": "^1.16.0",
+    "openai": "^7.5.0",
+    "ssh2": "^1.16.0",
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "ajv": "^8.20.0",
+    "ajv-formats": "^3.0.1"
+  }
+}
