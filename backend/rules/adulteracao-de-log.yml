@@ -1,0 +1,21 @@
+title: Log do sistema adulterado
+id: adulteracao-de-log
+status: stable
+description: >
+  Comando que apaga, trunca ou edita arquivos em /var/log, ou limpa o histórico
+  do shell. Quem apaga rastro está escondendo algo: este alerta muda a pergunta
+  de "houve incidente?" para "o que mais foi apagado?".
+case_title: Rastros apagados
+level: critical
+stage: evasao
+tags: [attack.defense_evasion, attack.t1070.002, attack.t1070.003]
+detection:
+  adulteracao:
+    event_type: defense.log_tamper
+group-by: [host, user]
+summary: "{user} alterou logs do sistema em {host}: {cmd}"
+falsepositives:
+  - Rotina de rotação de log mal escrita (normalmente roda pelo logrotate, não por sudo interativo)
+response:
+  - Tratar os logs locais como não confiáveis e usar a cópia centralizada (rsyslog ou journald remoto)
+  - Preservar o disco para perícia antes de qualquer limpeza

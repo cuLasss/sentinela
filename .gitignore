@@ -46,3 +46,6 @@ backend/data/
 
 # rascunho local (geracao de PDF, artefatos temporarios)
 tmp/
+
+# cenario de demonstracao: gerado de forma deterministica por backend/scripts/gerar-cenario.mjs
+samples/cenario-*/

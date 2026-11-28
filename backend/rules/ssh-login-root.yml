@@ -1,0 +1,20 @@
+title: Login SSH direto como root
+id: ssh-login-root
+status: stable
+description: >
+  Alguém entrou por SSH diretamente na conta root. A boa prática é bloquear isso
+  (PermitRootLogin no) e usar uma conta pessoal com sudo, para que cada ação
+  tenha dono.
+level: high
+stage: acesso_inicial
+tags: [attack.initial_access, attack.t1078.003]
+detection:
+  root:
+    event_type: auth.ssh.root_accepted
+group-by: [src_ip, host]
+summary: "login como root vindo de {src_ip} em {host}"
+falsepositives:
+  - Automação legada que ainda usa root (deveria ser migrada)
+response:
+  - Confirmar com o responsável se o acesso era esperado
+  - Configurar PermitRootLogin no e usar sudo com contas pessoais

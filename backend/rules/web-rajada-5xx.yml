@@ -1,0 +1,26 @@
+title: Rajada de erros 5xx no site
+id: web-rajada-5xx
+status: stable
+description: >
+  Muitas respostas de erro do servidor em poucos minutos. Normalmente é
+  operacional (deploy, backend fora do ar, banco lento) e não ataque — e é por
+  isso que precisa aparecer: para a hipótese operacional ser examinada com
+  evidência.
+category: operacional
+level: low
+tags: [operacional]
+detection:
+  erro:
+    event_type: web.server_error
+correlation:
+  type: event_count
+  rules: [erro]
+  group-by: [raw_ref.file]
+  timespan: 5m
+  condition:
+    gte: 25
+summary: "{count} respostas 5xx em {span} (primeira às {first})"
+falsepositives:
+  - Não se aplica — é um sinal operacional
+response:
+  - Cruzar o horário com deploys e reinícios de serviço

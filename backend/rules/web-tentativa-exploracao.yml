@@ -1,0 +1,20 @@
+title: Tentativa de exploração web (SQLi, traversal, injeção de comando)
+id: web-tentativa-exploracao
+status: stable
+description: >
+  Requisições com assinatura de ataque à aplicação: SQL injection, path
+  traversal, injeção de comando, inclusão de arquivo remoto. A resposta do
+  servidor diz se funcionou; este alerta registra a tentativa.
+level: medium
+stage: acesso_inicial
+tags: [attack.initial_access, attack.t1190]
+detection:
+  ataque:
+    event_type: web.attack
+group-by: [src_ip]
+dedup: 1h
+summary: "{src_ip} enviou {count} requisição(ões) com padrão de ataque (ex.: {path} → {status})"
+falsepositives:
+  - Teste de segurança autorizado
+response:
+  - Bloquear o IP no WAF (Cloudflare) e revisar se a rota trata a entrada com segurança

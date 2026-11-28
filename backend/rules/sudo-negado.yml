@@ -1,0 +1,18 @@
+title: Tentativa de sudo negada
+id: sudo-negado
+status: stable
+description: >
+  Usuário fora do sudoers tentou virar root, ou errou a senha do sudo. Pode ser
+  engano — ou alguém testando até onde vai uma conta comprometida.
+level: medium
+stage: escalada
+tags: [attack.privilege_escalation, attack.t1548.003]
+detection:
+  negado:
+    event_type: [auth.sudo_denied, auth.sudo_fail]
+group-by: [host, user]
+summary: "{user} tentou usar sudo sem permissão em {host}"
+falsepositives:
+  - Usuário novo que ainda não recebeu permissão
+response:
+  - Confirmar com o dono da conta se foi ele

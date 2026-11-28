@@ -3,11 +3,12 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Dashboard SSH + coletor/redutor de contexto de incidente + proxy BYOK pra Claude",
+  "description": "Sentinela: deteccao e investigacao de incidentes de seguranca em logs, com relatorio que cita a linha crua",
   "scripts": {
     "dev": "node --watch src/server.js",
     "start": "node src/server.js",
-    "test": "node --check src/server.js && node --test test/*.test.js"
+    "test": "node --check src/server.js && node --test test/*.test.js",
+    "cenario": "node scripts/gerar-cenario.mjs && node scripts/gerar-cenario.mjs ../samples/cenario-web01-rapido --pequeno"
   },
   "engines": {
     "node": ">=20"
@@ -20,7 +21,8 @@
     "node-stream-zip": "^1.16.0",
     "openai": "^7.5.0",
     "ssh2": "^1.16.0",
-    "ws": "^8.18.0"
+    "ws": "^8.18.0",
+    "yaml": "^2.9.1"
   },
   "devDependencies": {
     "ajv": "^8.20.0",

@@ -1,0 +1,18 @@
+title: Firewall ou proteção desativada
+id: firewall-desativado
+status: stable
+description: >
+  ufw desligado, regras do iptables apagadas ou fail2ban/auditd parados. Tira a
+  proteção do caminho antes do próximo passo.
+level: high
+stage: evasao
+tags: [attack.defense_evasion, attack.t1562.004]
+detection:
+  firewall:
+    event_type: defense.firewall_off
+group-by: [host, user]
+summary: "{user} desativou uma proteção em {host}: {cmd}"
+falsepositives:
+  - Manutenção planejada (deveria haver janela de mudança registrada)
+response:
+  - Reativar a proteção e conferir o que mudou enquanto ela esteve desligada

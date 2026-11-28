@@ -1,0 +1,584 @@
+/**
+ * GUARDA — regras de deteccao que abrem o caso sozinhas.
+ *
+ * Sem a Guarda, o Sentinela so reage ao log que alguem resolveu olhar. Com ela,
+ * cada evento normalizado passa por regras declarativas em YAML (no estilo
+ * Sigma, com os tipos de correlacao do Sigma 2: event_count, value_count e
+ * temporal_ordered) e o que casar vira ALERTA com as linhas que o dispararam.
+ * Alertas que compartilham um IP, uma sessao de login ou uma conta sao a MESMA
+ * historia: viram um CASO, com as fases do ataque em ordem.
+ *
+ * Tudo deterministico e auditavel: a regra esta em texto, o alerta diz quantas
+ * linhas e quais. A IA, quando existe, narra o caso — nao o inventa.
+ *
+ * Formato de uma regra (ver backend/rules/):
+ *
+ *   id, title, description, level (informational|low|medium|high|critical),
+ *   category (ataque|operacional), stage, tags (attack.tNNNN → tecnica ATT&CK)
+ *   detection:   selecoes nomeadas  { campo|modificador: valor | [valores] }
+ *                condition: "a and not b" (regra de evento unico)
+ *   correlation: type, rules, group-by, timespan, condition/min-count, field,
+ *                aliases (mesmo ator com campos diferentes em cada etapa)
+ *   summary:     frase do alerta com {placeholders}
+ *   falsepositives, response
+ *
+ * Modificadores: contains, startswith, endswith, re, exists, private, gte, gt,
+ * lte, lt. Lista de valores = OU. Varios campos na selecao = E.
+ */
+
+import { readFileSync, readdirSync } from 'node:fs';
+import { join, basename } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { parse as parseYaml } from 'yaml';
+import { STAGES, isPrivateIp } from './normalize.js';
+
+export const RULES_DIR = process.env.SENTINELA_RULES ?? fileURLToPath(new URL('../../rules/', import.meta.url));
+
+const LEVELS = { informational: 'info', low: 'baixa', medium: 'media', high: 'alta', critical: 'critica' };
+export const SEVERITY_RANK = { info: 0, baixa: 1, media: 2, alta: 3, critica: 4 };
+const CORRELATIONS = new Set(['event_count', 'value_count', 'temporal_ordered']);
+const MAX_KEYS_PER_RULE = 50_000;
+const MAX_ALERTS = 2_000;
+const EVIDENCE_HEAD = 4;
+const EVIDENCE_TAIL = 2;
+
+export function parseDuration(v, where = 'timespan') {
+  const m = /^(\d+)\s*(s|m|h|d)$/.exec(String(v ?? '').trim());
+  if (!m) throw new Error(`${where} invalido: "${v}" (use 30s, 10m, 2h ou 7d)`);
+  return Number(m[1]) * { s: 1_000, m: 60_000, h: 3_600_000, d: 86_400_000 }[m[2]];
+}
+
+const fmtSpan = (ms) => (ms < 60_000 ? `${Math.max(1, Math.round(ms / 1000))} s` : ms < 3_600_000 ? `${Math.round(ms / 60_000)} min` : ms < 86_400_000 ? `${(ms / 3_600_000).toFixed(1).replace('.0', '')} h` : `${(ms / 86_400_000).toFixed(1).replace('.0', '')} dias`);
+
+function fieldOf(ev, path) {
+  if (!path.includes('.')) return ev[path];
+  let cur = ev;
+  for (const k of path.split('.')) {
+    if (cur === null || cur === undefined) return undefined;
+    cur = cur[k];
+  }
+  return cur;
+}
+
+// ─────────────────────────────── selecoes ─────────────────────────────────────
+
+const lower = (v) => (typeof v === 'string' ? v.toLowerCase() : v);
+
+function valueTest(modifier, expected, where) {
+  const list = Array.isArray(expected) ? expected : [expected];
+  switch (modifier) {
+    case null:
+    case 'eq': {
+      const set = new Set(list.map(lower));
+      return (actual) => (Array.isArray(actual) ? actual.some((a) => set.has(lower(a))) : set.has(lower(actual)));
+    }
+    case 'contains':
+      return (actual) => typeof actual === 'string' && list.some((x) => actual.toLowerCase().includes(String(x).toLowerCase()));
+    case 'startswith':
+      return (actual) => typeof actual === 'string' && list.some((x) => actual.toLowerCase().startsWith(String(x).toLowerCase()));
+    case 'endswith':
+      return (actual) => typeof actual === 'string' && list.some((x) => actual.toLowerCase().endsWith(String(x).toLowerCase()));
+    case 're': {
+      const res = list.map((x) => {
+        try {
+          return new RegExp(String(x), 'i');
+        } catch (err) {
+          throw new Error(`${where}: regex invalida (${err.message})`);
+        }
+      });
+      return (actual) => typeof actual === 'string' && res.some((re) => re.test(actual));
+    }
+    case 'exists':
+      return (actual) => (actual !== undefined && actual !== null && actual !== false && !(Array.isArray(actual) && !actual.length)) === Boolean(list[0]);
+    case 'private':
+      return (actual) => typeof actual === 'string' && isPrivateIp(actual) === Boolean(list[0]);
+    case 'gte':
+      return (actual) => Number(actual) >= Number(list[0]);
+    case 'gt':
+      return (actual) => Number(actual) > Number(list[0]);
+    case 'lte':
+      return (actual) => Number(actual) <= Number(list[0]);
+    case 'lt':
+      return (actual) => Number(actual) < Number(list[0]);
+    default:
+      throw new Error(`${where}: modificador desconhecido "${modifier}"`);
+  }
+}
+
+function compileSelection(spec, where) {
+  const alternatives = Array.isArray(spec) ? spec : [spec];
+  const compiled = alternatives.map((alt, i) => {
+    if (!alt || typeof alt !== 'object') throw new Error(`${where}: selecao precisa ser um mapa campo → valor`);
+    const tests = Object.entries(alt).map(([key, expected]) => {
+      const [field, modifier = null] = key.split('|');
+      return { field, test: valueTest(modifier, expected, `${where}.${key}`), eventTypes: field === 'event_type' && (modifier === null || modifier === 'eq') ? (Array.isArray(expected) ? expected : [expected]) : null };
+    });
+    return { tests, eventTypes: tests.find((t) => t.eventTypes)?.eventTypes ?? null, where: `${where}[${i}]` };
+  });
+  const match = (ev) => compiled.some((c) => c.tests.every((t) => t.test(fieldOf(ev, t.field))));
+  // para despacho rapido: a selecao so pode casar com estes tipos de evento
+  const eventTypes = compiled.every((c) => c.eventTypes) ? new Set(compiled.flatMap((c) => c.eventTypes)) : null;
+  return { match, eventTypes };
+}
+
+/** "a and not (b or c)" → funcao sobre o mapa nome → booleano. */
+function compileCondition(expr, names, where) {
+  const tokens = String(expr).match(/\(|\)|[A-Za-z_][\w-]*/g) ?? [];
+  let i = 0;
+  const peek = () => tokens[i];
+  const next = () => tokens[i++];
+  const parseOr = () => {
+    let left = parseAnd();
+    while (peek() === 'or') {
+      next();
+      const right = parseAnd();
+      const l = left;
+      left = (s) => l(s) || right(s);
+    }
+    return left;
+  };
+  const parseAnd = () => {
+    let left = parseNot();
+    while (peek() === 'and') {
+      next();
+      const right = parseNot();
+      const l = left;
+      left = (s) => l(s) && right(s);
+    }
+    return left;
+  };
+  const parseNot = () => {
+    if (peek() === 'not') {
+      next();
+      const inner = parseNot();
+      return (s) => !inner(s);
+    }
+    return parseAtom();
+  };
+  const parseAtom = () => {
+    const t = next();
+    if (t === '(') {
+      const inner = parseOr();
+      if (next() !== ')') throw new Error(`${where}: parentese sem fechar em "${expr}"`);
+      return inner;
+    }
+    if (!names.has(t)) throw new Error(`${where}: condicao cita "${t}", que nao e uma selecao`);
+    return (s) => s(t);
+  };
+  const fn = parseOr();
+  if (i !== tokens.length) throw new Error(`${where}: condicao invalida "${expr}"`);
+  return fn;
+}
+
+// ─────────────────────────────── regras ───────────────────────────────────────
+
+const mitreFromTags = (tags = []) =>
+  tags
+    .map((t) => String(t))
+    .map((t) => (/^attack\.t\d{4}(\.\d{3})?$/i.test(t) ? t.slice(7).toUpperCase() : /^atlas\.aml\.t\d{4}$/i.test(t) ? t.slice(6).toUpperCase() : null))
+    .filter(Boolean);
+
+export function compileRule(doc, source = 'regra') {
+  const where = `${source}`;
+  if (!doc || typeof doc !== 'object') throw new Error(`${where}: arquivo vazio ou invalido`);
+  for (const k of ['id', 'title', 'level', 'detection']) if (!doc[k]) throw new Error(`${where}: campo obrigatorio "${k}" ausente`);
+  if (!LEVELS[doc.level]) throw new Error(`${where}: level "${doc.level}" invalido (use ${Object.keys(LEVELS).join(', ')})`);
+  if (doc.stage && !STAGES.includes(doc.stage)) throw new Error(`${where}: stage "${doc.stage}" invalido (use ${STAGES.join(', ')})`);
+
+  const selections = {};
+  for (const [name, spec] of Object.entries(doc.detection)) {
+    if (name === 'condition') continue;
+    selections[name] = compileSelection(spec, `${where}.detection.${name}`);
+  }
+  const names = new Set(Object.keys(selections));
+  if (!names.size) throw new Error(`${where}: detection sem nenhuma selecao`);
+
+  let correlation = null;
+  let condition = null;
+  if (doc.correlation) {
+    const c = doc.correlation;
+    if (!CORRELATIONS.has(c.type)) throw new Error(`${where}: correlation.type "${c.type}" invalido (use ${[...CORRELATIONS].join(', ')})`);
+    const rules = c.rules ?? [...names];
+    for (const r of rules) if (!names.has(r)) throw new Error(`${where}: correlation.rules cita "${r}", que nao e uma selecao`);
+    if (c.type === 'temporal_ordered' && rules.length !== 2) throw new Error(`${where}: temporal_ordered precisa de exatamente 2 etapas`);
+    const groupBy = c['group-by'] ?? ['src_ip'];
+    const threshold = c.condition ?? {};
+    correlation = {
+      type: c.type,
+      rules,
+      groupBy: Array.isArray(groupBy) ? groupBy : [groupBy],
+      aliases: c.aliases ?? {},
+      window: parseDuration(c.timespan ?? '10m', `${where}.correlation.timespan`),
+      gte: Number(threshold.gte ?? (threshold.gt !== undefined ? Number(threshold.gt) + 1 : 1)),
+      field: c.field ?? null,
+      minCount: c['min-count'] ?? {},
+    };
+    if (c.type === 'value_count' && !correlation.field) throw new Error(`${where}: value_count precisa de correlation.field`);
+  } else {
+    const expr = doc.detection.condition ?? (names.size === 1 ? [...names][0] : null);
+    if (!expr) throw new Error(`${where}: com mais de uma selecao, detection.condition e obrigatoria`);
+    condition = compileCondition(expr, names, `${where}.detection.condition`);
+  }
+
+  // despacho: se toda selecao relevante restringe event_type, a regra so roda nesses tipos
+  const relevant = correlation ? correlation.rules : [...names];
+  const typeSets = relevant.map((n) => selections[n].eventTypes);
+  const eventTypes = typeSets.every(Boolean) && !(condition && String(doc.detection.condition ?? '').includes('not')) ? new Set(typeSets.flatMap((s) => [...s])) : null;
+
+  return {
+    id: String(doc.id),
+    title: String(doc.title),
+    description: String(doc.description ?? '').trim(),
+    severity: LEVELS[doc.level],
+    level: doc.level,
+    category: doc.category === 'operacional' ? 'operacional' : 'ataque',
+    stage: doc.stage ?? null,
+    tags: doc.tags ?? [],
+    mitre: mitreFromTags(doc.tags),
+    summary: doc.summary ? String(doc.summary) : null,
+    caseTitle: doc.case_title ? String(doc.case_title) : null,
+    falsepositives: doc.falsepositives ?? [],
+    response: doc.response ?? [],
+    window: correlation?.window ?? parseDuration(doc.dedup ?? '30m', `${where}.dedup`),
+    groupBy: correlation?.groupBy ?? (doc['group-by'] ? [].concat(doc['group-by']) : ['src_ip', 'host']),
+    selections,
+    condition,
+    correlation,
+    eventTypes,
+    source,
+  };
+}
+
+export function loadRules(dir = RULES_DIR) {
+  const files = readdirSync(dir).filter((f) => /\.ya?ml$/i.test(f)).sort();
+  const rules = [];
+  const ids = new Set();
+  for (const f of files) {
+    const text = readFileSync(join(dir, f), 'utf8');
+    const rule = compileRule(parseYaml(text), basename(f));
+    if (ids.has(rule.id)) throw new Error(`${f}: id "${rule.id}" repetido`);
+    ids.add(rule.id);
+    rule.yaml = text;
+    rules.push(rule);
+  }
+  return rules;
+}
+
+export const ruleMeta = (r) => ({
+  id: r.id,
+  title: r.title,
+  description: r.description,
+  severity: r.severity,
+  level: r.level,
+  category: r.category,
+  stage: r.stage,
+  mitre: r.mitre,
+  correlation: r.correlation?.type ?? 'evento',
+  falsepositives: r.falsepositives,
+  response: r.response,
+  file: r.source,
+  yaml: r.yaml ?? null,
+});
+
+// ─────────────────────────────── motor ────────────────────────────────────────
+
+function groupKey(rule, ev, step = null) {
+  const parts = [];
+  const group = {};
+  for (const field of rule.groupBy) {
+    const actual = step ? rule.correlation?.aliases?.[field]?.[step] ?? field : field;
+    const v = fieldOf(ev, actual);
+    if (v === undefined || v === null || v === '') return null;
+    parts.push(String(v));
+    group[field] = v;
+  }
+  return { key: parts.join('|'), group };
+}
+
+export function createGuard(rules = loadRules()) {
+  const alerts = [];
+  const open = new Map(); // rule|grupo → alerta em aberto (estende em vez de duplicar)
+  const state = new Map(rules.map((r) => [r.id, new Map()]));
+  const dispatch = new Map();
+  const generic = [];
+  let dropped = 0;
+  let seq = 0;
+
+  for (const r of rules) {
+    if (!r.eventTypes) generic.push(r);
+    else for (const t of r.eventTypes) (dispatch.get(t) ?? dispatch.set(t, []).get(t)).push(r);
+  }
+
+  const stateOf = (rule, key) => {
+    const m = state.get(rule.id);
+    let st = m.get(key);
+    if (!st) {
+      if (m.size >= MAX_KEYS_PER_RULE) m.delete(m.keys().next().value);
+      st = { q: [], values: new Map() };
+      m.set(key, st);
+    }
+    return st;
+  };
+
+  function raise(rule, g, ev, { count = 1, seed = [], vars = {} } = {}) {
+    const okey = `${rule.id}|${g.key}`;
+    const cur = open.get(okey);
+    if (cur && ev.ts_ms - cur.last_ms <= rule.window) {
+      cur.count += 1;
+      cur.last_ms = ev.ts_ms;
+      cur.last_ts = ev.ts;
+      cur.tail.push(ev);
+      if (cur.tail.length > EVIDENCE_TAIL) cur.tail.shift();
+      Object.assign(cur.vars, vars);
+      return cur;
+    }
+    if (alerts.length >= MAX_ALERTS) {
+      dropped += 1;
+      return null;
+    }
+    const head = [...seed, ev].filter((x, i, arr) => arr.indexOf(x) === i);
+    const a = {
+      id: `al_${String(++seq).padStart(5, '0')}`,
+      rule,
+      group: g.group,
+      count,
+      first_ms: head[0].ts_ms,
+      first_ts: head[0].ts,
+      last_ms: ev.ts_ms,
+      last_ts: ev.ts,
+      head: head.length > EVIDENCE_HEAD + 1 ? [...head.slice(0, EVIDENCE_HEAD), head.at(-1)] : head,
+      tail: [],
+      vars: { ...vars },
+    };
+    alerts.push(a);
+    open.set(okey, a);
+    return a;
+  }
+
+  const within = (q, ts, window) => {
+    while (q.length && ts - q[0].ts_ms > window) q.shift();
+  };
+
+  function evaluate(rule, ev) {
+    const c = rule.correlation;
+    if (!c) {
+      const cache = {};
+      const sel = (name) => (cache[name] ??= rule.selections[name].match(ev));
+      if (!rule.condition(sel)) return;
+      const g = groupKey(rule, ev) ?? { key: ev.event_type ?? '-', group: {} };
+      raise(rule, g, ev);
+      return;
+    }
+
+    if (c.type === 'event_count') {
+      if (!c.rules.some((n) => rule.selections[n].match(ev))) return;
+      const g = groupKey(rule, ev);
+      if (!g) return;
+      const okey = `${rule.id}|${g.key}`;
+      const cur = open.get(okey);
+      if (cur && ev.ts_ms - cur.last_ms <= c.window) return void raise(rule, g, ev);
+      const st = stateOf(rule, g.key);
+      st.q.push(ev);
+      within(st.q, ev.ts_ms, c.window);
+      if (st.q.length >= c.gte) {
+        raise(rule, g, ev, { count: st.q.length, seed: st.q.slice(0, -1) });
+        st.q = [];
+      }
+      return;
+    }
+
+    if (c.type === 'value_count') {
+      if (!c.rules.some((n) => rule.selections[n].match(ev))) return;
+      const g = groupKey(rule, ev);
+      const v = fieldOf(ev, c.field);
+      if (!g || v === undefined || v === null) return;
+      const st = stateOf(rule, g.key);
+      st.values.set(String(v), ev.ts_ms);
+      for (const [val, ts] of st.values) if (ev.ts_ms - ts > c.window) st.values.delete(val);
+      if (st.q.length < EVIDENCE_HEAD) st.q.push(ev);
+      within(st.q, ev.ts_ms, c.window);
+      if (st.values.size >= c.gte) raise(rule, g, ev, { count: st.values.size, seed: st.q, vars: { distinct: st.values.size } });
+      return;
+    }
+
+    // temporal_ordered: etapa A (com contagem minima) seguida da etapa B, mesmo grupo
+    const [a, b] = c.rules;
+    if (rule.selections[b].match(ev)) {
+      const g = groupKey(rule, ev, b);
+      if (!g) return;
+      const st = state.get(rule.id).get(g.key);
+      if (!st) return;
+      within(st.q, ev.ts_ms, c.window);
+      const need = Number(c.minCount[a] ?? 1);
+      if (st.q.length >= need) {
+        raise(rule, g, ev, { count: st.q.length + 1, seed: [...st.q.slice(0, EVIDENCE_HEAD - 1), st.q.at(-1)], vars: { a_count: st.q.length, gap: fmtSpan(ev.ts_ms - st.q.at(-1).ts_ms) } });
+        st.q = [];
+      }
+      return;
+    }
+    if (rule.selections[a].match(ev)) {
+      const g = groupKey(rule, ev, a);
+      if (!g) return;
+      const st = stateOf(rule, g.key);
+      st.q.push(ev);
+      within(st.q, ev.ts_ms, c.window);
+      // so guarda o necessario: inicio da rajada + as ultimas (a contagem vem do tamanho)
+      if (st.q.length > 5000) st.q.splice(EVIDENCE_HEAD, st.q.length - 5000);
+    }
+  }
+
+  return {
+    rules,
+    count: () => alerts.length,
+    feed(ev) {
+      const typed = ev.event_type ? dispatch.get(ev.event_type) : null;
+      if (typed) for (const r of typed) evaluate(r, ev);
+      for (const r of generic) evaluate(r, ev);
+    },
+    end() {
+      const finalized = alerts.map(finalizeAlert);
+      return { alerts: finalized, cases: buildCases(finalized), by_rule: summarizeByRule(finalized), dropped };
+    },
+  };
+}
+
+function interpolate(template, vars) {
+  return template.replace(/\{([\w.]+)\}/g, (_, k) => (vars[k] !== undefined && vars[k] !== null ? String(vars[k]) : `{${k}}`));
+}
+
+function finalizeAlert(a) {
+  const r = a.rule;
+  const evidence = [...a.head, ...a.tail].filter((x, i, arr) => arr.indexOf(x) === i);
+  const trigger = evidence.at(-1);
+  const vars = {
+    count: a.count.toLocaleString('pt-BR'),
+    span: fmtSpan(a.last_ms - a.first_ms),
+    first: a.first_ts.slice(11, 19),
+    last: a.last_ts.slice(11, 19),
+    host: trigger.host ?? '?',
+    user: trigger.user ?? '?',
+    target_user: trigger.target_user ?? evidence.find((e) => e.target_user)?.target_user ?? '?',
+    src_ip: trigger.src_ip ?? '?',
+    cmd: trigger.cmd ?? '?',
+    path: trigger.http?.path ?? '?',
+    status: trigger.http?.status ?? '?',
+    ...Object.fromEntries(Object.entries(a.group).map(([k, v]) => [k, v])),
+    ...a.vars,
+  };
+  const reason = r.summary ? interpolate(r.summary, vars) : `${vars.count} evento(s) casaram a regra entre ${vars.first} e ${vars.last}`;
+  return {
+    id: a.id,
+    rule_id: r.id,
+    title: r.title,
+    severity: r.severity,
+    category: r.category,
+    stage: r.stage,
+    stages: [r.stage, ...evidence.map((e) => e.stage)].filter(Boolean).filter((s, i, arr) => arr.indexOf(s) === i),
+    mitre: [...new Set([...r.mitre, ...evidence.flatMap((e) => e.mitre ?? [])])],
+    count: a.count,
+    group: a.group,
+    entity: Object.entries(a.group).map(([k, v]) => `${k}=${v}`).join(' '),
+    first_ts: a.first_ts,
+    last_ts: a.last_ts,
+    reason,
+    evidence,
+    falsepositives: r.falsepositives,
+    response: r.response,
+    case_title: r.caseTitle,
+  };
+}
+
+// ─────────────────────────────── casos ────────────────────────────────────────
+
+/** Chaves de entidade de um alerta: o que permite dizer "e a mesma historia". */
+function alertKeys(al) {
+  const keys = new Set();
+  const host = al.evidence.find((e) => e.host)?.host ?? '?';
+  for (const ev of al.evidence) {
+    if (ev.src_ip) keys.add(`ip:${ev.src_ip}`);
+    if (ev.login_id) keys.add(`login:${ev.login_id}`);
+    for (const id of ev.login_ids ?? []) keys.add(`login:${id}`);
+    if (ev.target_user) keys.add(`conta:${ev.host ?? host}|${ev.target_user}`);
+  }
+  for (const [k, v] of Object.entries(al.group)) if (['user', 'target_user', 'conta'].includes(k)) keys.add(`conta:${host}|${v}`);
+  return keys;
+}
+
+function buildCases(alerts) {
+  const attack = alerts.filter((a) => a.category !== 'operacional');
+  const parent = attack.map((_, i) => i);
+  const find = (i) => (parent[i] === i ? i : (parent[i] = find(parent[i])));
+  const union = (i, j) => {
+    const a = find(i);
+    const b = find(j);
+    if (a !== b) parent[b] = a;
+  };
+  const owner = new Map();
+  attack.forEach((al, i) => {
+    for (const k of alertKeys(al)) {
+      if (owner.has(k)) union(owner.get(k), i);
+      else owner.set(k, i);
+    }
+  });
+  const groups = new Map();
+  attack.forEach((al, i) => {
+    const root = find(i);
+    (groups.get(root) ?? groups.set(root, []).get(root)).push(al);
+  });
+
+  const cases = [];
+  for (const members of groups.values()) {
+    const top = Math.max(...members.map((m) => SEVERITY_RANK[m.severity]));
+    if (top < SEVERITY_RANK.alta) continue; // so alerta medio/baixo: fica na fila, nao vira caso
+    members.sort((x, y) => x.first_ts.localeCompare(y.first_ts));
+    const lead = [...members].sort((x, y) => SEVERITY_RANK[y.severity] - SEVERITY_RANK[x.severity] || x.first_ts.localeCompare(y.first_ts))[0];
+    const evidence = [...new Set(members.flatMap((m) => m.evidence))].sort((x, y) => x.ts_ms - y.ts_ms);
+    const stages = STAGES.filter((s) => members.some((m) => m.stages.includes(s)));
+    const ips = [...new Set(evidence.map((e) => e.src_ip).filter(Boolean))];
+    // conta ENVOLVIDA = entrou, foi criada ou executou algo; nome so tentado num
+    // login que falhou e lista do robo, nao conta afetada
+    const tried = new Set(['auth.ssh.failed', 'auth.ssh.invalid_user', 'auth.ssh.max_attempts', 'auth.pam_fail', 'auth.ssh.preauth_close']);
+    const users = [...new Set(evidence.flatMap((e) => [tried.has(e.event_type) ? null : e.user, e.target_user]).filter(Boolean))];
+    const hosts = [...new Set(evidence.map((e) => e.host).filter(Boolean))];
+    const logins = [...new Set(evidence.flatMap((e) => [e.login_id, ...(e.login_ids ?? [])]).filter(Boolean))];
+    cases.push({
+      title: lead.case_title ?? lead.title,
+      severity: Object.keys(SEVERITY_RANK).find((k) => SEVERITY_RANK[k] === top),
+      status: 'aberto',
+      opened_at: members[0].first_ts,
+      last_ts: members.reduce((m, x) => (x.last_ts > m ? x.last_ts : m), members[0].last_ts),
+      alerts: members.map((m) => m.id),
+      lead_alert: lead.id,
+      stages,
+      mitre: [...new Set(members.flatMap((m) => m.mitre))],
+      entities: { ips, users, hosts, logins },
+      evidence: evidence.slice(0, 80),
+      headline: members.filter((m) => SEVERITY_RANK[m.severity] >= SEVERITY_RANK.media).map((m) => m.reason),
+    });
+  }
+  cases.sort((x, y) => SEVERITY_RANK[y.severity] - SEVERITY_RANK[x.severity] || x.opened_at.localeCompare(y.opened_at));
+  cases.forEach((c, i) => (c.id = `cs_${String(i + 1).padStart(3, '0')}`));
+  // cada alerta sabe a que caso pertence (a tela agrupa por isso)
+  for (const c of cases) for (const id of c.alerts) {
+    const al = alerts.find((a) => a.id === id);
+    if (al) al.case_id = c.id;
+  }
+  return cases;
+}
+
+function summarizeByRule(alerts) {
+  const m = new Map();
+  for (const a of alerts) {
+    let s = m.get(a.rule_id);
+    if (!s) m.set(a.rule_id, (s = { rule_id: a.rule_id, title: a.title, severity: a.severity, category: a.category, alerts: 0, events: 0, entities: new Set(), first_ts: a.first_ts, last_ts: a.last_ts, in_cases: 0 }));
+    s.alerts += 1;
+    s.events += a.count;
+    s.entities.add(a.entity);
+    if (a.first_ts < s.first_ts) s.first_ts = a.first_ts;
+    if (a.last_ts > s.last_ts) s.last_ts = a.last_ts;
+    if (a.case_id) s.in_cases += 1;
+  }
+  return [...m.values()]
+    .map((s) => ({ ...s, entities: s.entities.size }))
+    .sort((x, y) => SEVERITY_RANK[y.severity] - SEVERITY_RANK[x.severity] || y.alerts - x.alerts);
+}

@@ -1,0 +1,29 @@
+title: Força bruta SSH seguida de login aceito
+id: ssh-forca-bruta-com-acesso
+status: stable
+description: >
+  O mesmo IP erra a senha várias vezes em poucos minutos e, logo depois,
+  consegue entrar. É o padrão de quem adivinhou a senha (ou usou uma vazada).
+case_title: Invasão por força bruta SSH
+level: critical
+stage: acesso_inicial
+tags: [attack.credential_access, attack.t1110.001, attack.initial_access, attack.t1078]
+detection:
+  falhas:
+    event_type: [auth.ssh.failed, auth.ssh.max_attempts]
+  acesso:
+    event_type: [auth.ssh.accepted, auth.ssh.root_accepted]
+correlation:
+  type: temporal_ordered
+  rules: [falhas, acesso]
+  group-by: [src_ip]
+  timespan: 15m
+  min-count:
+    falhas: 8
+summary: "{a_count} falhas de senha vindas de {src_ip} e, {gap} depois da última, login aceito como {user} em {host}"
+falsepositives:
+  - Administrador que esqueceu a senha e acertou depois de várias tentativas (confira se o IP é conhecido e se o login veio da rede interna)
+response:
+  - Bloquear o IP de origem no firewall
+  - Encerrar as sessões abertas pela conta e trocar a senha dela
+  - Desativar login por senha no SSH (PasswordAuthentication no) e exigir chave

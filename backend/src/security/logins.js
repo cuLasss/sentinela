@@ -67,6 +67,9 @@ export function createLoginTracker() {
           commands_total: 0,
         };
         sessions.push(s);
+        // o proprio login aceito carrega o id da sessao: e por ele que a Guarda
+        // liga "a forca bruta deu certo" aos comandos que vieram depois
+        ev.login_id = s.id;
         if (s.pid !== null) byPid.set(`${s.host}|${s.pid}`, s);
         const k = userKey(s.host, s.user);
         if (!openByUser.has(k)) openByUser.set(k, new Set());

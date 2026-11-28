@@ -21,6 +21,12 @@ export const SCENARIOS = [
     files: ['cenario-web01/auth.log', 'cenario-web01/access.log'],
   },
   {
+    id: 'servidor-web-rapido',
+    title: 'Servidor web comprometido (versão rápida)',
+    summary: 'O mesmo ataque, com menos tráfego em volta: cerca de 50 mil linhas, resultado em poucos segundos.',
+    files: ['cenario-web01-rapido/auth.log', 'cenario-web01-rapido/access.log'],
+  },
+  {
     id: 'forca-bruta-ssh',
     title: 'Força bruta SSH (amostra curta)',
     summary: '45 linhas de auth.log: tentativas em sequência, login aceito e as ações do invasor logo depois.',

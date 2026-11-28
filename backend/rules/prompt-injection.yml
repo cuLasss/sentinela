@@ -1,0 +1,20 @@
+title: Tentativa de prompt injection nos logs
+id: prompt-injection
+status: stable
+description: >
+  Texto escrito para manipular uma IA ("ignore as instruções anteriores...")
+  dentro de um campo que o atacante controla — User-Agent, caminho da URL, nome
+  de usuário. Mira justamente ferramentas como esta. O Sentinela registra como
+  achado e nunca obedece.
+level: high
+stage: evasao
+tags: [atlas.aml.t0051, attack.defense_evasion]
+detection:
+  injecao:
+    injection|exists: true
+group-by: [src_ip]
+summary: "{src_ip} escreveu, num campo do log, um texto dirigido a uma IA"
+falsepositives:
+  - Pesquisador de segurança testando a ferramenta (deveria estar combinado)
+response:
+  - Tratar o IP como hostil e manter a análise baseada só nas linhas citadas

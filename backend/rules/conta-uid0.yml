@@ -1,0 +1,21 @@
+title: Conta criada com UID 0 (root duplicado)
+id: conta-uid0
+status: stable
+description: >
+  Uma conta nova com UID 0 tem poder total de root, mas com outro nome — some
+  das listas de quem olha só para "root". É uma porta dos fundos clássica para
+  voltar depois.
+case_title: Porta dos fundos com privilégio de root
+level: critical
+stage: escalada
+tags: [attack.persistence, attack.t1136.001, attack.privilege_escalation, attack.t1078.003]
+detection:
+  uid0:
+    event_type: privesc.uid0_account
+group-by: [host, target_user]
+summary: "conta {target_user} criada com UID 0 em {host} (comando executado por {user})"
+falsepositives:
+  - Praticamente nenhum em servidor moderno; confirme com o responsável mesmo assim
+response:
+  - Preservar /etc/passwd e /etc/shadow para perícia e então remover a conta
+  - Procurar outras contas com UID 0 no /etc/passwd

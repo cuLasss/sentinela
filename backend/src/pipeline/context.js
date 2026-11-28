@@ -44,21 +44,23 @@ const ROLE_LABEL = {
 };
 
 /** Avaliacao preliminar por regra: o ponto de partida que o modelo pode refutar. */
-export function assess({ actors, logins, bursts, alerts = [] }) {
+export function assess({ actors, logins, bursts, alerts = [], cases = [] }) {
   const invasores = actors.top.filter((a) => a.role === 'invasor');
   const atacantes = actors.top.filter((a) => a.role === 'atacante');
   const suspicious = logins.sessions.filter((s) => s.suspicious > 0);
   const severeStages = new Set(['escalada', 'persistencia', 'evasao']);
-  const stages = new Set([...suspicious.flatMap((s) => s.stages), ...alerts.flatMap((al) => al.stages ?? [])]);
+  const attackAlerts = alerts.filter((al) => al.category !== 'operacional');
+  const stages = new Set([...suspicious.flatMap((s) => s.stages), ...cases.flatMap((c) => c.stages ?? [])]);
   const burstErrors = bursts.sessions.filter((b) => b.verdict === 'falha');
 
   let verdict = 'sem_sinal';
   let severity = 'baixa';
   const why = [];
-  if (invasores.length || alerts.some((al) => al.severity === 'critica')) {
+  if (invasores.length || cases.some((c) => c.severity === 'critica') || attackAlerts.some((al) => al.severity === 'critica')) {
     verdict = 'incidente_confirmado';
     severity = [...stages].some((s) => severeStages.has(s)) ? 'critica' : 'alta';
-    why.push(`${invasores.length} ator(es) com tentativa sistemática seguida de acesso`);
+    if (cases.length) why.push(`${cases.length} caso(s) aberto(s) pela Guarda: ${cases.map((c) => `${c.title} (${c.severity})`).join('; ')}`);
+    if (invasores.length) why.push(`${invasores.length} ator(es) com tentativa sistemática seguida de acesso`);
     if (suspicious.length) why.push(`${suspicious.length} sessão(ões) de login com comandos suspeitos (fases: ${[...stages].map((s) => STAGE_LABEL[s] ?? s).join(', ')})`);
   } else if (suspicious.length) {
     verdict = 'atividade_suspeita';
@@ -87,7 +89,7 @@ export const VERDICT_LABEL = {
 };
 
 export function buildIncidentContext(result, { budgetTokens = 12_000, environment = {} } = {}) {
-  const { totals, sources, groups, actors, logins, bursts, notable = [], injections = [], window, alerts = [], cases = [] } = result;
+  const { totals, sources, groups, actors, logins, bursts, notable = [], injections = [], window, alerts = [], cases = [], alerts_by_rule = [] } = result;
 
   // ── evidencia: id estavel por evento (rebuild reaproveita o mesmo id) ──
   const evidence = {};
@@ -118,7 +120,7 @@ export function buildIncidentContext(result, { budgetTokens = 12_000, environmen
   for (const ev of [...new Set(retained)].sort(byTime)) tag(ev);
 
   const roleOf = new Map(actors.top.map((a) => [a.ip, a.role]));
-  const assessment = assess({ actors, logins, bursts, alerts });
+  const assessment = assess({ actors, logins, bursts, alerts, cases });
 
   // ── linha do tempo: escolhida por regra, em ordem cronologica ──
   const picked = new Set();
@@ -189,6 +191,8 @@ export function buildIncidentContext(result, { budgetTokens = 12_000, environmen
 
   // ── montagem dentro do orcamento: blocos por prioridade ──
   ctx.alerts = alerts.map((al) => ({ ...al, evidence: (al.evidence ?? []).map(tag) }));
+  ctx.cases = cases.map((c) => ({ ...c, evidence: (c.evidence ?? []).map(tag) }));
+  ctx.alerts_by_rule = alerts_by_rule;
   ctx.logins = relevantLogins
     .concat(logins.sessions.filter((s) => !relevantLogins.includes(s)))
     .map((s) => loginView(s, tag, roleOf));
@@ -254,6 +258,7 @@ function actorView(a, tag) {
     ip: a.ip,
     private: a.private,
     role: a.role,
+    role_by_rule: a.role_by_rule ?? null,
     score: a.score,
     first_ts: a.first_ts,
     last_ts: a.last_ts,
@@ -383,14 +388,43 @@ function renderSources(sources) {
   ];
 }
 
-function renderAlerts(ctx) {
-  if (!ctx.alerts.length) return null;
+function renderCases(ctx) {
+  if (!ctx.cases.length) return null;
   return [
-    '<alertas>',
-    'alertas abertos pelas regras da Guarda (deterministicas), com as evidencias que dispararam cada regra:',
-    ...ctx.alerts.map((al) => `${al.id} [${al.severity}] ${al.rule_id} — ${al.title} · ${al.entity ?? ''} · ${hms(al.first_ts)}→${hms(al.last_ts)} · ${al.mitre?.join(',') ?? ''}\n  porque: ${al.reason}\n  evidencias: ${al.evidence.join(' ')}`),
-    '</alertas>',
+    '<casos>',
+    'casos abertos pela Guarda: alertas que compartilham IP, sessao de login ou conta foram unidos na mesma historia',
+    ...ctx.cases.map((c) =>
+      [
+        `${c.id} [${c.severity}] ${c.title} · ${dm(c.opened_at)} ${hms(c.opened_at)} → ${dm(c.last_ts)} ${hms(c.last_ts)}`,
+        `  fases: ${c.stages.map((s) => STAGE_LABEL[s] ?? s).join(' → ') || 'n/d'} · tecnicas: ${c.mitre.join(', ') || 'n/d'}`,
+        `  entidades: IPs ${c.entities.ips.join(', ') || '-'} · contas ${c.entities.users.join(', ') || '-'} · hosts ${c.entities.hosts.join(', ') || '-'} · logins ${c.entities.logins.join(', ') || '-'}`,
+        `  alertas: ${c.alerts.join(' ')}`,
+        ...c.headline.map((h) => `  - ${h}`),
+      ].join('\n'),
+    ),
+    '</casos>',
   ].join('\n');
+}
+
+function renderAlerts(ctx, max = 12) {
+  if (!ctx.alerts.length) return null;
+  const RANK = { critica: 4, alta: 3, media: 2, baixa: 1, info: 0 };
+  const serious = ctx.alerts.filter((al) => RANK[al.severity] >= 3).sort((a, b) => a.first_ts.localeCompare(b.first_ts));
+  const shown = serious.slice(0, max);
+  const out = ['<alertas>', 'disparos das regras deterministicas da Guarda; cada alerta lista as linhas que dispararam a regra'];
+  for (const al of shown) {
+    out.push(`${al.id} [${al.severity}] ${al.title} · regra ${al.rule_id} · ${al.entity || '-'} · ${hms(al.first_ts)}→${hms(al.last_ts)} · ${al.mitre?.join(',') || ''}${al.case_id ? ` · caso ${al.case_id}` : ''}`);
+    out.push(`  porque: ${al.reason}`);
+    out.push(`  evidencias: ${al.evidence.join(' ')}`);
+  }
+  if (serious.length > shown.length) out.push(`... mais ${serious.length - shown.length} alertas graves (lista completa na tela)`);
+  const minor = (ctx.alerts_by_rule ?? []).filter((r) => RANK[r.severity] < 3);
+  if (minor.length) {
+    out.push('alertas de menor severidade, agregados por regra (fila de triagem, sem caso aberto):');
+    for (const r of minor) out.push(`- [${r.severity}] ${r.title} (${r.rule_id}): ${n(r.alerts)} alerta(s), ${n(r.entities)} origem(ns) distinta(s), ${n(r.events)} evento(s)${r.category === 'operacional' ? ' — categoria operacional' : ''}${r.in_cases ? ` — ${r.in_cases} dentro de caso` : ''}`);
+  }
+  out.push('</alertas>');
+  return out.join('\n');
 }
 
 function renderLogins(ctx, max) {
@@ -445,7 +479,7 @@ function renderActors(ctx, max) {
       parts.push(`web: ${n(a.web.requests)} req (2xx ${n(a.web.status['2xx'])}, 4xx ${n(a.web.status['4xx'])}, 5xx ${n(a.web.status['5xx'])})${a.web.scans ? `, ${n(a.web.scans)} varreduras` : ''}${atk ? `, ataques: ${atk}` : ''}${ua ? `, agente: ${ua}` : ''}`);
     }
     if (a.injection) parts.push(`prompt injection: ${a.injection}`);
-    out.push(`${a.ip} [${a.private ? 'interno' : 'externo'}] ${ROLE_LABEL[a.role] ?? a.role} | ${parts.join(' | ')} | ${dm(a.first_ts)} ${hms(a.first_ts)}→${hms(a.last_ts)} | ${a.evidence.slice(0, 6).join(' ')}`);
+    out.push(`${a.ip} [${a.private ? 'interno' : 'externo'}] ${ROLE_LABEL[a.role] ?? a.role}${a.role_by_rule ? ` (pela regra de IP seria ${ROLE_LABEL[a.role_by_rule] ?? a.role_by_rule}; esta num caso da Guarda)` : ''} | ${parts.join(' | ')} | ${dm(a.first_ts)} ${hms(a.first_ts)}→${hms(a.last_ts)} | ${a.evidence.slice(0, 6).join(' ')}`);
   }
   if (ctx.actors.length > shown.length) out.push(`... mais ${ctx.actors.length - shown.length} atores de menor risco (agregados em <ruido_de_fundo>)`);
   out.push('</atores>');
@@ -511,7 +545,8 @@ function renderWithinBudget(ctx, budget) {
   const blocks = [];
   const gaps = [...ctx.gaps];
   const plan = [
-    ['alertas', () => renderAlerts(ctx)],
+    ['casos', () => renderCases(ctx)],
+    ['alertas', (k) => renderAlerts(ctx, k), [12, 6, 3]],
     ['sessoes_de_login', (k) => renderLogins(ctx, k), [8, 4, 2]],
     ['linha_do_tempo', (k) => renderTimeline(ctx, k), [90, 50, 24]],
     ['tentativas_de_injecao', () => renderInjections(ctx)],

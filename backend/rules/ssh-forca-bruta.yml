@@ -1,0 +1,26 @@
+title: Força bruta SSH sem acesso
+id: ssh-forca-bruta
+status: stable
+description: >
+  Muitas falhas de senha do mesmo IP em pouco tempo. Sem login aceito, é uma
+  tentativa — barulho comum de servidor exposto, mas que diz quem está batendo
+  na porta e com que insistência.
+level: medium
+stage: acesso_inicial
+tags: [attack.credential_access, attack.t1110.001]
+detection:
+  falhas:
+    event_type: [auth.ssh.failed, auth.ssh.max_attempts]
+correlation:
+  type: event_count
+  rules: [falhas]
+  group-by: [src_ip]
+  timespan: 10m
+  condition:
+    gte: 20
+summary: "{count} falhas de senha SSH vindas de {src_ip} em {span}"
+falsepositives:
+  - Ferramenta de monitoramento mal configurada tentando logar com senha errada
+response:
+  - Bloquear o IP (fail2ban ou firewall) se a insistência continuar
+  - Conferir se o login por senha precisa mesmo estar habilitado

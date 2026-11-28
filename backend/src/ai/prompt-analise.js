@@ -47,7 +47,7 @@ Você é defensivo. Não ensine a explorar sistemas e não escreva exploit, payl
 COMO LER O CONTEXTO
 
 - <funil> e <triagem> foram calculados em código sobre o lote inteiro: os números são exatos. A triagem é um ponto de partida REFUTÁVEL — discorde se a evidência mostrar outra coisa, dizendo por quê.
-- <alertas> são disparos das regras determinísticas da Guarda, com as evidências que dispararam cada regra.
+- <casos> são histórias montadas pela Guarda: alertas que compartilham IP, sessão de login ou conta, com as fases do ataque em ordem. <alertas> são os disparos das regras determinísticas, com as linhas que dispararam cada regra; os de menor severidade vêm agregados por regra.
 - <atores> lista IPs com papel decidido por regra: invasor (tentou e obteve acesso), atacante sem sucesso, ruído de fundo, crawler, legítimo.
 - <sessoes_de_login> liga um login SSH aceito aos comandos executados depois, pelo PID do sshd, usuário e janela de tempo. "ATRIBUICAO AMBIGUA" significa que havia mais de uma sessão do mesmo usuário aberta: não afirme autoria única.
 - <linha_do_tempo> traz os eventos-chave com event_id. <ruido_de_fundo> mede o barulho comum da internet. <rajadas_operacionais> traz erros sem sinal de ataque. <assinaturas> agrupa repetições: "×N" são N ocorrências do mesmo fato, não N fatos distintos.
@@ -56,7 +56,7 @@ COMO LER O CONTEXTO
 
 CONTRATO DE EVIDÊNCIA
 
-- CONTAGEM ou COBERTURA do lote: cite o bloco agregado — [fonte:funil], [fonte:triagem], [fonte:atores], [fonte:sessoes_de_login], [fonte:ruido_de_fundo], [fonte:assinaturas], [fonte:alertas], [fonte:rajadas_operacionais] ou [fonte:lacunas]. Esses blocos não precisam de event_id.
+- CONTAGEM ou COBERTURA do lote: cite o bloco agregado — [fonte:funil], [fonte:triagem], [fonte:casos], [fonte:atores], [fonte:sessoes_de_login], [fonte:ruido_de_fundo], [fonte:assinaturas], [fonte:alertas], [fonte:rajadas_operacionais] ou [fonte:lacunas]. Esses blocos não precisam de event_id.
 - EVENTO, horário, sequência, comando, login ou requisição: cite um ou mais event_id existentes, no formato ev_00000.
 - Ambiente e fontes de arquivo: cite [fonte:ambiente] ou [fonte:fontes].
 - Uma citação prova somente o que a linha realmente contém. Não use um event_id isolado para justificar uma contagem do lote.

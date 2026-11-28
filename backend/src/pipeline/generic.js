@@ -24,6 +24,7 @@
 
 import { createReadStream, statSync } from 'node:fs';
 import { createInterface } from 'node:readline';
+import { StringDecoder } from 'node:string_decoder';
 import { basename } from 'node:path';
 
 const MONTHS = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11 };
@@ -35,12 +36,16 @@ const frac = (s) => {
 };
 
 /** "Z" | "+03:00" | "-0300" → deslocamento em ms a SUBTRAIR do horario local. */
+const OFFSETS = new Map();
 const offsetMs = (tz) => {
   if (!tz || tz === 'Z') return 0;
-  const m = /^([+-])(\d{2}):?(\d{2})$/.exec(tz);
-  if (!m) return 0;
-  const sign = m[1] === '-' ? -1 : 1;
-  return sign * (Number(m[2]) * 60 + Number(m[3])) * 60_000;
+  let v = OFFSETS.get(tz);
+  if (v === undefined) {
+    const m = /^([+-])(\d{2}):?(\d{2})$/.exec(tz);
+    v = m ? (m[1] === '-' ? -1 : 1) * (Number(m[2]) * 60 + Number(m[3])) * 60_000 : 0;
+    if (OFFSETS.size < 64) OFFSETS.set(tz, v);
+  }
+  return v;
 };
 
 // syslog classico nao tem ano: usa o corrente, e volta um ano se a data cair no
@@ -84,25 +89,41 @@ const TS_PATTERNS = [
  * mesmo arquivo: num arquivo homogeneo, a primeira tentativa ja acerta e as
  * outras tres regex nao rodam — e a diferenca entre 4 e 1 varredura por linha.
  */
+function tryPattern(i, text, hint, maxIndex) {
+  const p = TS_PATTERNS[i];
+  const m = p.re.exec(text);
+  if (!m || m.index > maxIndex) return null;
+  const ms = p.ms(m);
+  if (!Number.isFinite(ms)) return null;
+  hint.last = i;
+  return { ms, index: m.index, length: m[0].length, tz: p.tz(m) };
+}
+
 function findTimestamp(text, hint, maxIndex = 64) {
-  const order = hint.last >= 0 ? [hint.last, ...TS_PATTERNS.keys()] : TS_PATTERNS.keys();
-  for (const i of order) {
-    const p = TS_PATTERNS[i];
-    const m = p.re.exec(text);
-    if (m && m.index <= maxIndex) {
-      const ms = p.ms(m);
-      if (Number.isFinite(ms)) {
-        hint.last = i;
-        return { ms, index: m.index, length: m[0].length, tz: p.tz(m) };
-      }
-    }
+  if (hint.last >= 0) {
+    const hit = tryPattern(hint.last, text, hint, maxIndex);
+    if (hit) return hit;
+  }
+  for (let i = 0; i < TS_PATTERNS.length; i++) {
+    if (i === hint.last) continue;
+    const hit = tryPattern(i, text, hint, maxIndex);
+    if (hit) return hit;
   }
   return null;
 }
 
 // a mensagem nao carrega o timestamp: ele ja virou `ts`, e no texto so
 // atrapalharia a assinatura
-const stripTimestamp = (line, t) => (line.slice(0, t.index) + line.slice(t.index + t.length)).replace(/^[\s[\]:,;|-]+/, '').replace(/\s{2,}/g, ' ').trim();
+// sem regex: roda uma vez por linha, num milhao de linhas
+const LEAD = new Set([' ', '\t', '[', ']', ':', ',', ';', '|', '-']);
+function stripTimestamp(line, t) {
+  const before = line.slice(0, t.index).trimEnd();
+  let i = t.index + t.length;
+  while (i < line.length && LEAD.has(line[i]) && (before === '' || line[i] === ' ' || line[i] === '\t')) i += 1;
+  const after = line.slice(i).trimEnd();
+  if (!before) return after.replace(/^[\s[\]:,;|-]+/, '');
+  return after ? `${before} ${after}` : before;
+}
 
 const LEVEL_RE = /\b(FATAL|CRITICAL|CRIT|EMERG|ALERT|ERROR|ERR|SEVERE|WARN(?:ING)?|NOTICE|INFO(?:RMATION)?|DEBUG|TRACE|VERBOSE|FINE)\b/i;
 const HTTP_STATUS_RE = /" (\d{3}) (?:\d+|-)/; // access log combined: "GET / HTTP/1.1" 500 1234
@@ -125,19 +146,71 @@ const EXCEPTION_RE = /\b((?:[A-Za-z_]\w*\.)+\w*(?:Exception|Error|Fault))\b/;
 const MAX_LINE = 4000; // linha absurda (payload de ataque) nao vira string de MB na memoria
 const MAX_CONTINUATION = 40;
 
-function makeEvent({ ts_ms, level, message, line, file, line_no, multiline = false }) {
+// horario em ISO custa caro num milhao de linhas; linhas do mesmo segundo
+// reaproveitam o prefixo e so trocam os milissegundos
+let tsSec = NaN;
+let tsPrefix = '';
+function isoOf(ms) {
+  const whole = Math.floor(ms);
+  const sec = Math.floor(whole / 1000);
+  if (sec !== tsSec) {
+    tsSec = sec;
+    tsPrefix = new Date(sec * 1000).toISOString().slice(0, 19);
+  }
+  return `${tsPrefix}.${String(whole - sec * 1000).padStart(3, '0')}Z`;
+}
+
+export const findException = (message) => EXCEPTION_RE.exec(message)?.[1] ?? null;
+
+/**
+ * Todo evento nasce com o MESMO formato (todos os campos, ainda vazios): o V8
+ * otimiza objeto de forma fixa, e o normalizador so preenche. `level` nulo =
+ * decidido pelo normalizador (num access log o status ja diz tudo).
+ */
+function makeEvent({ ts_ms, level = null, message, line, file, line_no, multiline = false }) {
   return {
     ts_ms,
-    ts: new Date(Math.floor(ts_ms)).toISOString(),
+    ts: isoOf(ts_ms),
     level,
     source_level: level,
     message,
     // a linha original (primeira linha do evento): o normalizador precisa da
     // estrutura completa — num access log, o timestamp fica NO MEIO da linha
     line,
-    exception: level === 'err' ? (EXCEPTION_RE.exec(message)?.[1] ?? null) : null,
+    exception: null,
     raw_ref: { file, line_no },
     multiline,
+    kind: null,
+    host: null,
+    program: null,
+    pid: null,
+    text: null,
+    event_type: null,
+    family: null,
+    stage: null,
+    mitre: null,
+    src_ip: null,
+    src_port: null,
+    dst_port: null,
+    user: null,
+    invalid_user: false,
+    auth_method: null,
+    target_user: null,
+    uid: null,
+    cmd: null,
+    run_as: null,
+    tty: null,
+    cwd: null,
+    via: null,
+    session: null,
+    http: null,
+    attack: null,
+    injection: null,
+    prior_type: null,
+    login_id: null,
+    login_ids: null,
+    ambiguous_login: false,
+    event_id: null,
   };
 }
 
@@ -191,12 +264,40 @@ export async function detectFormat(filePath) {
   return 'generic';
 }
 
+// ─────────────────────────────── leitura ─────────────────────────────────────
+
+/**
+ * Linhas em LOTES: blocos de 1 MB divididos a mao. O readline assincrono custa
+ * uma promessa por linha; num milhao de linhas isso e um quinto do tempo total.
+ * Aqui sao ~200 esperas para o arquivo inteiro.
+ */
+async function* readLineBatches(filePath, stats) {
+  const decoder = new StringDecoder('utf8');
+  let rest = '';
+  for await (const chunk of createReadStream(filePath, { highWaterMark: 1 << 18 })) {
+    stats.bytes_read += chunk.length;
+    const text = rest + decoder.write(chunk);
+    const lines = text.split('\n');
+    rest = lines.pop();
+    // cada linha vira uma string PROPRIA: fatia de um bloco grande prenderia o
+    // bloco inteiro na memoria enquanto qualquer pedaco dela (um IP usado como
+    // chave, uma amostra de evidencia) continuasse vivo — medido: 935 → 660 MB
+    for (let i = 0; i < lines.length; i++) lines[i] = (' ' + lines[i]).slice(1);
+    yield lines;
+  }
+  rest += decoder.end();
+  if (rest) yield [rest];
+}
+
+const cleanLine = (raw) => {
+  const line = raw.endsWith('\r') ? raw.slice(0, -1) : raw;
+  return line.length > MAX_LINE ? line.slice(0, MAX_LINE) : line;
+};
+
 // ──────────────────────────────── csv ────────────────────────────────────────
 
 async function* iterateCsv(filePath, stats) {
   const file = basename(filePath);
-  const input = createReadStream(filePath);
-  const rl = createInterface({ input, crlfDelay: Infinity });
   const hint = { last: -1 };
   let header = null;
   let sep = ',';
@@ -204,40 +305,43 @@ async function* iterateCsv(filePath, stats) {
   let lineNo = 0;
   let base = null;
 
-  for await (const raw of rl) {
-    lineNo += 1;
-    stats.lines += 1;
-    stats.bytes_read += raw.length + 1;
-    const line = raw.length > MAX_LINE ? raw.slice(0, MAX_LINE) : raw;
-    if (!line.trim()) continue;
-    if (!header) {
-      sep = csvSeparator(line) ?? ',';
-      header = splitCsv(line, sep).map((h) => h.trim());
-      idx.ts = header.findIndex((h) => /time|date|data|hora/i.test(h));
-      idx.level = header.findIndex((h) => /level|severity|nivel|^type$|^tipo$/i.test(h));
-      idx.msg = header.findIndex((h) => /message|msg|text|description|mensagem|descricao/i.test(h));
-      stats.preamble += 1;
-      continue;
+  for await (const lines of readLineBatches(filePath, stats)) {
+    const out = [];
+    for (const raw of lines) {
+      lineNo += 1;
+      stats.lines += 1;
+      const line = cleanLine(raw);
+      if (!line.trim()) continue;
+      if (!header) {
+        sep = csvSeparator(line) ?? ',';
+        header = splitCsv(line, sep).map((h) => h.trim());
+        idx.ts = header.findIndex((h) => /time|date|data|hora/i.test(h));
+        idx.level = header.findIndex((h) => /level|severity|nivel|^type$|^tipo$/i.test(h));
+        idx.msg = header.findIndex((h) => /message|msg|text|description|mensagem|descricao/i.test(h));
+        stats.preamble += 1;
+        continue;
+      }
+      const cells = splitCsv(line, sep);
+      const tsText = idx.ts >= 0 ? cells[idx.ts] ?? '' : line;
+      const t = findTimestamp(tsText, hint, 200);
+      let ts_ms = t?.ms ?? null;
+      if (t?.tz) stats.with_tz = (stats.with_tz ?? 0) + 1;
+      if (ts_ms === null) {
+        base ??= statSync(filePath).mtimeMs;
+        ts_ms = base + lineNo;
+        stats.synthetic_timestamps = (stats.synthetic_timestamps ?? 0) + 1;
+      }
+      const msgCell = idx.msg >= 0 ? cells[idx.msg] ?? '' : null;
+      const others = cells
+        .map((c, i) => (i === idx.ts || i === idx.msg ? null : `${header[i] ?? `c${i}`}=${c}`))
+        .filter(Boolean)
+        .join(' ');
+      const message = msgCell !== null ? `${msgCell}${others ? ` | ${others}` : ''}` : line;
+      const level = idx.level >= 0 && cells[idx.level] ? detectLevel(`${cells[idx.level]} `) : detectLevel(message);
+      stats.records += 1;
+      out.push(makeEvent({ ts_ms, level, message, line: message, file, line_no: lineNo }));
     }
-    const cells = splitCsv(line, sep);
-    const tsText = idx.ts >= 0 ? cells[idx.ts] ?? '' : line;
-    const t = findTimestamp(tsText, hint, 200);
-    let ts_ms = t?.ms ?? null;
-    if (t?.tz) stats.with_tz = (stats.with_tz ?? 0) + 1;
-    if (ts_ms === null) {
-      base ??= statSync(filePath).mtimeMs;
-      ts_ms = base + lineNo;
-      stats.synthetic_timestamps = (stats.synthetic_timestamps ?? 0) + 1;
-    }
-    const msgCell = idx.msg >= 0 ? cells[idx.msg] ?? '' : null;
-    const others = cells
-      .map((c, i) => (i === idx.ts || i === idx.msg ? null : `${header[i] ?? `c${i}`}=${c}`))
-      .filter(Boolean)
-      .join(' ');
-    const message = msgCell !== null ? `${msgCell}${others ? ` | ${others}` : ''}` : line;
-    const level = idx.level >= 0 && cells[idx.level] ? detectLevel(`${cells[idx.level]} `) : detectLevel(message);
-    stats.records += 1;
-    yield makeEvent({ ts_ms, level, message, line: message, file, line_no: lineNo });
+    if (out.length) yield out;
   }
 }
 
@@ -245,8 +349,6 @@ async function* iterateCsv(filePath, stats) {
 
 async function* iterateGeneric(filePath, stats) {
   const file = basename(filePath);
-  const input = createReadStream(filePath);
-  const rl = createInterface({ input, crlfDelay: Infinity });
   const hint = { last: -1 };
   let open = null;
   let lineNo = 0;
@@ -254,63 +356,68 @@ async function* iterateGeneric(filePath, stats) {
 
   const close = () => {
     if (!open) return null;
-    const ev = makeEvent({ ...open, message: open.lines.join('\n').trimEnd(), multiline: open.lines.length > 1 });
+    const ev = makeEvent({ ts_ms: open.ts_ms, line: open.line, file, line_no: open.line_no, message: open.lines.length > 1 ? open.lines.join('\n').trimEnd() : open.lines[0], multiline: open.lines.length > 1 });
     open = null;
     return ev;
   };
 
-  for await (const raw of rl) {
-    lineNo += 1;
-    stats.lines += 1;
-    stats.bytes_read += raw.length + 1;
-    if (!raw.trim()) continue;
-    const line = raw.length > MAX_LINE ? raw.slice(0, MAX_LINE) : raw;
-    const t = findTimestamp(line, hint);
-    if (t !== null) {
-      const done = close();
-      if (done) yield done;
-      if (t.tz) stats.with_tz = (stats.with_tz ?? 0) + 1;
-      open = { ts_ms: t.ms, level: detectLevel(line), line, file, line_no: lineNo, lines: [stripTimestamp(line, t)] };
-      stats.records += 1;
-      continue;
+  for await (const lines of readLineBatches(filePath, stats)) {
+    const out = [];
+    for (const raw of lines) {
+      lineNo += 1;
+      stats.lines += 1;
+      const line = cleanLine(raw);
+      if (!line || !line.trim()) continue;
+      const t = findTimestamp(line, hint);
+      if (t !== null) {
+        const done = close();
+        if (done) out.push(done);
+        if (t.tz) stats.with_tz = (stats.with_tz ?? 0) + 1;
+        open = { ts_ms: t.ms, line, line_no: lineNo, lines: [stripTimestamp(line, t)] };
+        stats.records += 1;
+        continue;
+      }
+      if (open) {
+        if (open.lines.length < MAX_CONTINUATION) open.lines.push(line);
+      } else if (stats.records === 0 && untimed.length < 200_000) {
+        stats.preamble += 1;
+        untimed.push({ line, line_no: lineNo });
+      } else stats.orphans += 1;
     }
-    if (open) {
-      if (open.lines.length < MAX_CONTINUATION) open.lines.push(line);
-    } else if (stats.records === 0 && untimed.length < 200_000) {
-      stats.preamble += 1;
-      untimed.push({ line, line_no: lineNo });
-    } else stats.orphans += 1;
+    if (out.length) yield out;
   }
   const last = close();
-  if (last) yield last;
+  if (last) yield [last];
 
   if (stats.records === 0 && untimed.length) {
     // nenhuma linha tem timestamp: a ordem do arquivo vira o tempo, e isso e declarado
     const base = statSync(filePath).mtimeMs;
     stats.preamble = 0;
+    const out = [];
     for (const u of untimed) {
       stats.records += 1;
       stats.synthetic_timestamps = (stats.synthetic_timestamps ?? 0) + 1;
-      yield makeEvent({ ts_ms: base + u.line_no, level: detectLevel(u.line), message: u.line, line: u.line, file, line_no: u.line_no });
+      out.push(makeEvent({ ts_ms: base + u.line_no, level: detectLevel(u.line), message: u.line, line: u.line, file, line_no: u.line_no }));
     }
+    yield out;
   }
 }
 
 /**
- * Ponto unico de entrada: detecta o formato e devolve o gerador de eventos.
- * `stats` e preenchido enquanto o gerador e consumido.
+ * Ponto unico de entrada: detecta o formato e devolve o gerador de LOTES de
+ * eventos (arrays em ordem do arquivo). `stats` e preenchido durante o consumo.
  */
 export async function openSource(filePath) {
   const format = await detectFormat(filePath);
   const stats = { file: basename(filePath), format, lines: 0, records: 0, preamble: 0, orphans: 0, bytes_read: 0 };
-  const events = format === 'csv' ? iterateCsv(filePath, stats) : iterateGeneric(filePath, stats);
-  return { format, stats, events };
+  const batches = format === 'csv' ? iterateCsv(filePath, stats) : iterateGeneric(filePath, stats);
+  return { format, stats, batches };
 }
 
 /** Conveniencia para teste e ferramenta de linha de comando: le o arquivo inteiro. */
 export async function parseAnyFile(filePath) {
-  const { stats, events } = await openSource(filePath);
+  const { stats, batches } = await openSource(filePath);
   const out = [];
-  for await (const ev of events) out.push(ev);
+  for await (const batch of batches) for (const ev of batch) out.push(ev);
   return { events: out, stats };
 }

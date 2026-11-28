@@ -10,6 +10,7 @@ const KNOWN_SOURCES = new Set([
   'fontes',
   'funil',
   'triagem',
+  'casos',
   'alertas',
   'atores',
   'sessoes_de_login',

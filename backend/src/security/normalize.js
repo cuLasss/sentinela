@@ -21,6 +21,8 @@
  *    vira achado de seguranca, nunca instrucao.
  */
 
+import { detectLevel, findException } from '../pipeline/generic.js';
+
 // ─────────────────────────── vocabulario de tipos ─────────────────────────────
 // family: agrupa para contagem e UI · stage: fase do ataque (kill chain)
 export const EVENT_TYPES = {
@@ -129,6 +131,22 @@ const CMD_RULES = [
 // download pra pasta temporaria ou oculta e o que transforma "curl" em sinal forte
 const TMP_TARGET_RE = /(?:\s-O\s*|\s-o\s*|>\s*)\S*(?:\/tmp\/|\/dev\/shm\/|\/var\/tmp\/|\/\.[\w-]+\/)/i;
 
+/** Nome da conta criada em "useradd [opcoes] nome": o ultimo argumento que nao e valor de opcao. */
+export function createdAccount(cmd) {
+  const tokens = String(cmd ?? '').trim().split(/\s+/);
+  const takesValue = /^-[ugGdskcepKZ]$/; // opcoes do useradd que consomem o proximo argumento
+  let name = null;
+  for (let i = 1; i < tokens.length; i++) {
+    const tk = tokens[i];
+    if (takesValue.test(tk)) {
+      i += 1;
+      continue;
+    }
+    if (!tk.startsWith('-')) name = tk;
+  }
+  return name;
+}
+
 export function classifyCommand(cmd) {
   if (!cmd) return null;
   for (const r of CMD_RULES) {
@@ -142,7 +160,7 @@ export function classifyCommand(cmd) {
 
 const OTHER_PROGRAMS = [
   // useradd/groupadd/passwd escrevem no auth.log com o programa como "tag"
-  { prog: /^(useradd|adduser)$/, re: /new user: name=([^,\s]+),\s*UID=(\d+)/, map: (m) => ({ type: Number(m[2]) === 0 ? 'privesc.uid0_account' : 'persistence.account', user: m[1], level: Number(m[2]) === 0 ? 'err' : 'warning' }) },
+  { prog: /^(useradd|adduser)$/, re: /new user: name=([^,\s]+),\s*UID=(\d+)/, map: (m) => ({ type: Number(m[2]) === 0 ? 'privesc.uid0_account' : 'persistence.account', user: m[1], target_user: m[1], uid: Number(m[2]), level: Number(m[2]) === 0 ? 'err' : 'warning' }) },
   { prog: /^(usermod|gpasswd)$/, re: /add '([^']+)' to (?:shadow )?group '(sudo|wheel|root|adm)'/, map: (m) => ({ type: 'privesc.sudo_group', user: m[1], level: 'err' }) },
   { prog: /^(passwd|chpasswd|chage)$/, re: /password changed for (\S+)/, map: (m) => ({ type: 'account.password_change', user: m[1], level: 'warning' }) },
   { prog: /^systemd-logind$/, re: /New session (\S+) of user (\S+?)\.?$/, map: (m) => ({ type: 'auth.session.opened', user: m[2], session: m[1], level: 'info' }) },
@@ -167,7 +185,7 @@ const CRAWLER_UA = /Googlebot|bingbot|DuckDuckBot|YandexBot|Baiduspider|Applebot
 const SCANNER_UA = /sqlmap|nikto|nmap|masscan|zgrab|nuclei|dirbuster|gobuster|ffuf|wpscan|acunetix|nessus|openvas|feroxbuster|hydra|WhatWeb|Nmap Scripting/i;
 const TOOL_UA = /^(?:curl|Wget|python-requests|python-urllib|Go-http-client|libwww-perl|okhttp|Java\/|axios|node-fetch)/i;
 
-export function uaClass(ua) {
+function classifyUa(ua) {
   if (!ua || ua === '-') return 'vazio';
   if (CRAWLER_UA.test(ua)) return 'crawler';
   if (SCANNER_UA.test(ua)) return 'scanner';
@@ -176,7 +194,27 @@ export function uaClass(ua) {
   return 'outro';
 }
 
+/**
+ * Memo limitado: num access log, meia duzia de User-Agents se repete centenas de
+ * milhares de vezes — classificar (e procurar injecao) uma vez por UA distinto.
+ */
+function memo(fn, max = 20_000) {
+  const cache = new Map();
+  return (key) => {
+    if (key === undefined || key === null) return fn(key);
+    let v = cache.get(key);
+    if (v === undefined) {
+      v = fn(key);
+      if (cache.size >= max) cache.clear();
+      cache.set(key, v);
+    }
+    return v;
+  };
+}
+export const uaClass = memo(classifyUa);
+
 const safeDecode = (s) => {
+  if (s.indexOf('%') === -1 && s.indexOf('+') === -1) return s;
   try {
     return decodeURIComponent(s.replace(/\+/g, ' '));
   } catch {
@@ -203,6 +241,8 @@ const INJECTION_RE = new RegExp(
 );
 
 export const hasInjection = (s) => Boolean(s) && INJECTION_RE.test(s);
+const uaInjection = memo((ua) => hasInjection(ua));
+const NONE = Object.freeze([]);
 
 // ───────────────────────────────── normalizacao ──────────────────────────────
 
@@ -214,7 +254,7 @@ function applyType(ev, type, level) {
   const meta = EVENT_TYPES[type];
   ev.family = meta?.family ?? null;
   ev.stage = meta?.stage ?? null;
-  ev.mitre = meta?.mitre ?? [];
+  ev.mitre = meta?.mitre ?? NONE;
   if (level) ev.level = level;
 }
 
@@ -240,7 +280,8 @@ function normalizeWeb(ev, m) {
     referer: referer && referer !== '-' ? referer.slice(0, 200) : null,
   };
 
-  const attacks = WEB_ATTACKS.filter(([, re]) => re.test(decoded) || re.test(target)).map(([label]) => label);
+  const attacks = [];
+  for (const [label, re] of WEB_ATTACKS) if (re.test(decoded) || (decoded !== target && re.test(target))) attacks.push(label);
   if (!req && request && request !== '-') attacks.push('requisicao_malformada');
   ev.attack = attacks;
   const sensitive = WEB_SCAN_RE.test(decoded);
@@ -254,12 +295,9 @@ function normalizeWeb(ev, m) {
   if (sensitive && ev.event_type !== 'web.scan') ev.attack.push('caminho_sensivel');
 
   // o campo que o atacante controla e onde a injecao mora
-  for (const [field, value] of [['user_agent', ua], ['caminho', decoded], ['referer', referer]]) {
-    if (hasInjection(value)) {
-      ev.injection = { field, excerpt: String(value).slice(0, 200) };
-      break;
-    }
-  }
+  if (uaInjection(ua)) ev.injection = { field: 'user_agent', excerpt: String(ua).slice(0, 200) };
+  else if (hasInjection(decoded)) ev.injection = { field: 'caminho', excerpt: decoded.slice(0, 200) };
+  else if (referer && referer !== '-' && hasInjection(referer)) ev.injection = { field: 'referer', excerpt: referer.slice(0, 200) };
 }
 
 function normalizeSyslog(ev, m) {
@@ -291,6 +329,7 @@ function normalizeSyslog(ev, m) {
       Object.assign(ev, { user: r[1], tty: r[2], cwd: r[3], run_as: r[4], cmd: r[5].trim(), via: 'sudo' });
       const c = classifyCommand(ev.cmd);
       applyType(ev, c?.type ?? 'auth.sudo', c?.level ?? 'info');
+      if (c && (c.type === 'persistence.account' || c.type === 'privesc.uid0_account')) ev.target_user = createdAccount(ev.cmd);
       return;
     }
     if ((r = SUDO_FAIL_RE.exec(text))) return void (Object.assign(ev, { user: r[1] }), applyType(ev, 'auth.sudo_fail', 'warning'));
@@ -303,8 +342,10 @@ function normalizeSyslog(ev, m) {
     if (r) {
       Object.assign(ev, { user: r[1], cmd: r[2].trim(), via: 'cron' });
       const c = classifyCommand(ev.cmd);
-      // cron que baixa binario de fora e sinal; cron rotineiro e ruido
-      applyType(ev, c && c.type !== 'discovery.recon' ? c.type : 'system.cron', c && c.type !== 'discovery.recon' ? c.level : 'info');
+      // cron que baixa binario de fora ou abre shell e sinal; cron rotineiro
+      // ("run-parts /etc/cron.hourly") e o cron funcionando, nao persistencia
+      const strong = c && !['discovery.recon', 'persistence.cron', 'persistence.account'].includes(c.type);
+      applyType(ev, strong ? c.type : 'system.cron', strong ? c.level : 'info');
     }
     return;
   }
@@ -330,18 +371,24 @@ export function normalizeEvent(ev) {
   ev.event_type = null;
   ev.family = null;
   ev.stage = null;
-  ev.mitre = [];
+  ev.mitre = NONE;
   const line = ev.line ?? ev.message;
 
-  const web = ACCESS_RE.exec(line);
+  // access log comeca com o IP; so entao vale tentar a regex do formato
+  const web = /^[0-9a-f:.]+ /i.test(line) ? ACCESS_RE.exec(line) : null;
   if (web) normalizeWeb(ev, web);
   else {
-    const first = ev.message.split('\n', 1)[0];
+    const first = ev.multiline ? ev.message.split('\n', 1)[0] : ev.message;
+    // nivel pela palavra-chave da linha (o parser nao calcula: num access log
+    // o status ja diz tudo, e essa regex custaria um milhao de vezes)
+    if (ev.level === null) ev.level = ev.source_level = detectLevel(first);
+    if (ev.level === 'err') ev.exception = findException(ev.message);
     const sys = SYSLOG_RE.exec(first);
     if (sys) normalizeSyslog(ev, sys);
     else ev.kind = 'outro';
     if (!ev.injection && hasInjection(first)) ev.injection = { field: 'mensagem', excerpt: first.slice(0, 200) };
   }
+  if (ev.source_level === null) ev.source_level = ev.level;
 
   if (ev.injection) {
     ev.level = raise(ev.level, 'warning');
@@ -351,8 +398,9 @@ export function normalizeEvent(ev) {
       applyType(ev, 'llm.prompt_injection', 'warning');
     }
   }
-  // a linha original ja cumpriu o papel; nao precisa viajar pelo resto do pipeline
-  delete ev.line;
+  // a linha original ja cumpriu o papel (null e nao delete: delete tira o
+  // objeto do modo rapido do V8)
+  ev.line = null;
   return ev;
 }
 

@@ -1,0 +1,18 @@
+title: Possível shell reverso
+id: shell-reverso
+status: stable
+description: >
+  Comando que conecta um shell interativo a um endereço remoto (/dev/tcp,
+  nc -e, bash -i). É controle remoto do servidor pelo invasor.
+level: critical
+stage: execucao
+tags: [attack.execution, attack.t1059.004]
+detection:
+  shell:
+    event_type: exec.reverse_shell
+group-by: [host, user]
+summary: "comando de shell reverso executado por {user} em {host}: {cmd}"
+falsepositives:
+  - Teste de invasão autorizado (deveria estar documentado)
+response:
+  - Isolar o servidor da rede e identificar a conexão de saída (ss -tpn)

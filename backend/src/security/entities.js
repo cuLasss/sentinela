@@ -25,7 +25,9 @@ const MAX_PATHS = 12;
 const SAMPLE_PER_TYPE = 3;
 const SAMPLE_ACCEPTED = 10;
 
-const SSH_FAIL = new Set(['auth.ssh.failed', 'auth.ssh.max_attempts', 'auth.pam_fail']);
+// pam_unix(sshd:auth) repete a MESMA tentativa que o sshd ja registrou como "Failed password":
+// conta-la de novo dobraria o numero de tentativas
+const SSH_FAIL = new Set(['auth.ssh.failed', 'auth.ssh.max_attempts']);
 const ACCEPTED = new Set(['auth.ssh.accepted', 'auth.ssh.root_accepted']);
 const WEB_ATTACK = new Set(['web.attack', 'web.webshell']);
 
@@ -65,8 +67,11 @@ export function createActorIndex({ maxActors = 200_000 } = {}) {
         overflow += 1;
         return null;
       }
-      a = newActor(ip);
-      actors.set(ip, a);
+      // copia propria da string: o IP veio fatiado de um bloco de leitura, e a
+      // chave do Map prenderia o bloco inteiro na memoria
+      const key = (' ' + ip).slice(1);
+      a = newActor(key);
+      actors.set(key, a);
     }
     return a;
   };
@@ -168,7 +173,7 @@ export function createActorIndex({ maxActors = 200_000 } = {}) {
         }
         // conta criada: o nome vem do comando (useradd ... nome) ou da linha do useradd
         if (t === 'persistence.account' || t === 'privesc.uid0_account') {
-          const created = ev.via ? createdName(ev.cmd) : ev.user;
+          const created = ev.target_user;
           if (created) {
             const n = accountOf(ev.host, created);
             n.created = { ts: ev.ts, by: ev.via ? ev.user : null, uid0: t === 'privesc.uid0_account' };
@@ -177,21 +182,34 @@ export function createActorIndex({ maxActors = 200_000 } = {}) {
       }
     },
 
-    result({ top = 60 } = {}) {
+    result({ invaders = new Set() } = {}) {
       const list = [];
       const byRole = { invasor: 0, atacante: 0, ruido: 0, crawler: 0, legitimo: 0, normal: 0 };
       for (const a of actors.values()) {
         const r = classifyActor(a);
+        // a regra por IP nao enxerga a historia inteira; a Guarda enxerga: quem
+        // esta num caso e invasor, mesmo que nunca tenha errado uma senha
+        if (invaders.has(a.ip) && r.role !== 'invasor') {
+          a.role_by_rule = r.role;
+          r.role = 'invasor';
+          r.score = 10_000 + r.score;
+        }
         a.role = r.role;
         a.score = r.score;
         byRole[r.role] += 1;
         list.push(a);
       }
       list.sort((x, y) => y.score - x.score || y.events - x.events);
+      // lista variada: TODO invasor, os atacantes mais insistentes e uma amostra
+      // de cada papel benigno — a hipotese operacional precisa de evidencia tambem
+      const quota = { invasor: Infinity, atacante: 25, legitimo: 15, crawler: 8, ruido: 8, normal: 0 };
+      const taken = {};
+      const topList = list.filter((a) => (taken[a.role] = (taken[a.role] ?? 0) + 1) <= quota[a.role]);
       const view = (a) => ({
         ip: a.ip,
         private: a.private,
         role: a.role,
+        role_by_rule: a.role_by_rule ?? null,
         score: a.score,
         first_ts: a.first_ts,
         last_ts: a.last_ts,
@@ -215,7 +233,7 @@ export function createActorIndex({ maxActors = 200_000 } = {}) {
         total: actors.size,
         overflow,
         by_role: byRole,
-        top: list.slice(0, top).map(view),
+        top: topList.map(view),
         // os papeis "barulhentos" agregados: o contexto precisa do TAMANHO do
         // ruido, nao de cada IP
         background: summarizeBackground(list),
@@ -226,17 +244,6 @@ export function createActorIndex({ maxActors = 200_000 } = {}) {
   };
 }
 
-const createdName = (cmd) => {
-  const tokens = String(cmd ?? '').trim().split(/\s+/);
-  for (let i = tokens.length - 1; i > 0; i--) {
-    const tk = tokens[i];
-    if (tk.startsWith('-')) continue;
-    // valor de opcao (-u 0, -g 0, -s /bin/bash) nao e o nome
-    if (tokens[i - 1]?.startsWith('-') && /^-[a-zA-Z]$/.test(tokens[i - 1]) && !/^-[mMNrUloD]$/.test(tokens[i - 1])) continue;
-    return tk;
-  }
-  return null;
-};
 
 export function classifyActor(a) {
   const attempts = a.ssh.failed;

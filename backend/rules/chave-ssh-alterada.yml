@@ -1,0 +1,18 @@
+title: Chave SSH autorizada alterada
+id: chave-ssh-alterada
+status: stable
+description: >
+  Alteração em authorized_keys: quem coloca a própria chave ali volta quando
+  quiser, sem precisar de senha.
+level: high
+stage: persistencia
+tags: [attack.persistence, attack.t1098.004]
+detection:
+  chave:
+    event_type: persistence.ssh_key
+group-by: [host, user]
+summary: "{user} alterou chaves SSH autorizadas em {host}: {cmd}"
+falsepositives:
+  - Administrador cadastrando a chave de um colega
+response:
+  - Conferir cada linha de ~/.ssh/authorized_keys e remover chaves desconhecidas

@@ -1,0 +1,33 @@
+title: Conta criada recentemente foi usada para entrar
+id: conta-criada-usada
+status: stable
+description: >
+  Uma conta criada dentro do período analisado já recebeu um login. Quando a
+  criação partiu de uma sessão suspeita, é a porta dos fundos sendo usada —
+  muitas vezes de outro IP, para despistar.
+case_title: Porta dos fundos usada
+level: critical
+stage: persistencia
+tags: [attack.persistence, attack.t1136.001, attack.t1078]
+detection:
+  criacao:
+    event_type: [persistence.account, privesc.uid0_account]
+  login:
+    event_type: [auth.ssh.accepted, auth.ssh.root_accepted]
+correlation:
+  type: temporal_ordered
+  rules: [criacao, login]
+  group-by: [host, conta]
+  aliases:
+    conta:
+      criacao: target_user
+      login: user
+  timespan: 7d
+  min-count:
+    criacao: 1
+summary: "a conta {conta} foi criada em {host} e, {gap} depois, usada para entrar a partir de {src_ip}"
+falsepositives:
+  - Conta nova de funcionário recém-contratado fazendo o primeiro acesso
+response:
+  - Bloquear a conta imediatamente (usermod -L) e encerrar a sessão
+  - Investigar o IP de origem do login e bloqueá-lo

@@ -27,6 +27,13 @@ import { buildIncidentContext, renderContextForPrompt, fontesDoPrompt } from './
 import { normalizeEvent } from '../security/normalize.js';
 import { createActorIndex } from '../security/entities.js';
 import { createLoginTracker } from '../security/logins.js';
+import { createGuard, loadRules, ruleMeta } from '../security/guard.js';
+
+// regras carregadas uma vez; regra quebrada derruba a analise com a mensagem do
+// arquivo (melhor que detectar menos em silencio)
+let RULES = null;
+export const guardRules = () => (RULES ??= loadRules());
+export const listRules = () => guardRules().map(ruleMeta);
 import { ANALYST_INSTRUCTIONS, CONTEXT_PREFIX, CONTEXT_SUFFIX, CONTEXT_ACK } from '../ai/prompt-analise.js';
 import { sugerirPerguntas } from '../ai/sugestoes.js';
 
@@ -243,53 +250,74 @@ async function expandArchives(a) {
 // ─────────────────────────────── pipeline ────────────────────────────────────
 
 /**
- * Junta N fluxos (cada um em ordem cronologica) num so, pelo horario — um
- * k-way merge com heap. auth.log e access.log viram UMA linha do tempo, com as
- * linhas intercaladas como aconteceram, sem carregar nenhum arquivo inteiro.
+ * Junta N fluxos de LOTES (cada fluxo em ordem cronologica) num fluxo so,
+ * pelo horario — k-way merge com heap sobre as fontes. auth.log e access.log
+ * viram UMA linha do tempo, intercalada como aconteceu, sem carregar arquivo
+ * inteiro na memoria e com uma espera por lote, nao por linha.
  */
-async function* mergeByTime(iterators) {
-  const heap = [];
-  const less = (x, y) => x.ev.ts_ms < y.ev.ts_ms || (x.ev.ts_ms === y.ev.ts_ms && (x.i < y.i || (x.i === y.i && x.ev.raw_ref.line_no < y.ev.raw_ref.line_no)));
-  const push = (item) => {
-    heap.push(item);
-    let k = heap.length - 1;
-    while (k > 0) {
-      const p = (k - 1) >> 1;
-      if (!less(heap[k], heap[p])) break;
-      [heap[k], heap[p]] = [heap[p], heap[k]];
-      k = p;
-    }
-  };
-  const pop = () => {
-    const top = heap[0];
-    const last = heap.pop();
-    if (heap.length) {
-      heap[0] = last;
-      let k = 0;
-      for (;;) {
-        const l = 2 * k + 1;
-        const r = l + 1;
-        let m = k;
-        if (l < heap.length && less(heap[l], heap[m])) m = l;
-        if (r < heap.length && less(heap[r], heap[m])) m = r;
-        if (m === k) break;
-        [heap[k], heap[m]] = [heap[m], heap[k]];
-        k = m;
+async function* mergeBatches(sources, size = 4096) {
+  const cur = sources.map(() => ({ batch: [], i: 0, done: false }));
+  const fill = async (k) => {
+    const c = cur[k];
+    while (!c.done && c.i >= c.batch.length) {
+      const r = await sources[k].next();
+      if (r.done) c.done = true;
+      else {
+        c.batch = r.value;
+        c.i = 0;
       }
     }
-    return top;
+    return !c.done;
   };
-  for (let i = 0; i < iterators.length; i++) {
-    const r = await iterators[i].next();
-    if (!r.done) push({ ev: r.value, i });
-  }
+  const head = (k) => cur[k].batch[cur[k].i];
+  const less = (x, y) => {
+    const a = head(x);
+    const b = head(y);
+    return a.ts_ms < b.ts_ms || (a.ts_ms === b.ts_ms && (x < y || (x === y && a.raw_ref.line_no < b.raw_ref.line_no)));
+  };
+  const heap = [];
+  const up = (j) => {
+    while (j > 0) {
+      const q = (j - 1) >> 1;
+      if (!less(heap[j], heap[q])) break;
+      [heap[j], heap[q]] = [heap[q], heap[j]];
+      j = q;
+    }
+  };
+  const down = (j) => {
+    for (;;) {
+      const l = 2 * j + 1;
+      const r = l + 1;
+      let m = j;
+      if (l < heap.length && less(heap[l], heap[m])) m = l;
+      if (r < heap.length && less(heap[r], heap[m])) m = r;
+      if (m === j) return;
+      [heap[j], heap[m]] = [heap[m], heap[j]];
+      j = m;
+    }
+  };
+  for (let k = 0; k < sources.length; k++) if (await fill(k)) heap.push(k), up(heap.length - 1);
+  let out = [];
   while (heap.length) {
-    const top = pop();
-    yield top.ev;
-    const r = await iterators[top.i].next();
-    if (!r.done) push({ ev: r.value, i: top.i });
+    const k = heap[0];
+    out.push(head(k));
+    cur[k].i += 1;
+    if (cur[k].i >= cur[k].batch.length && !(await fill(k))) {
+      const last = heap.pop();
+      if (heap.length) {
+        heap[0] = last;
+        down(0);
+      }
+    } else down(0);
+    if (out.length >= size) {
+      yield out;
+      out = [];
+    }
   }
+  if (out.length) yield out;
 }
+
+const NOT_SECURITY = new Set(['web', 'sistema', 'operacional', 'ruido']);
 
 const sourceKind = (k, format) => {
   if (format === 'csv') return 'csv';
@@ -337,21 +365,26 @@ export async function run(a, { environment = {}, budgetTokens, silent = false } 
     const actors = createActorIndex();
     const logins = createLoginTracker();
     const bursts = createBurstSessionizer();
-    const totals = { lines: 0, records: 0, orphans: 0, bytes: prog.bytes, by_family: {}, by_stage: {}, by_type: {}, web_requests: 0, injections: 0, with_tz: 0, synthetic_timestamps: 0 };
+    const guard = createGuard(guardRules());
+    const totals = { lines: 0, records: 0, orphans: 0, bytes: prog.bytes, by_family: {}, by_stage: {}, by_type: {}, web_requests: 0, web_status: { '2xx': 0, '3xx': 0, '4xx': 0, '5xx': 0 }, injections: 0, with_tz: 0, synthetic_timestamps: 0 };
     const notable = [];
     const injections = [];
     const kinds = new Map(); // arquivo → { syslog, web, outro }: rotulo da fonte na tela
     let first = Infinity;
     let last = -Infinity;
     let n = 0;
+    let security = 0;
     const refresh = () => {
       prog.lines = opened.reduce((s, o) => s + o.stats.lines, 0);
       prog.bytes_done = opened.reduce((s, o) => s + o.stats.bytes_read, 0);
       prog.events = n;
+      // contadores ao vivo: a tela mostra o funil enchendo enquanto le
+      prog.security_events = security;
+      prog.alerts = guard.count();
     };
 
-    const stream = opened.length === 1 ? opened[0].events : mergeByTime(opened.map((o) => o.events));
-    for await (const ev of stream) {
+    const stream = opened.length === 1 ? opened[0].batches : mergeBatches(opened.map((o) => o.batches));
+    for await (const batch of stream) for (const ev of batch) {
       normalizeEvent(ev);
       n += 1;
       let k = kinds.get(ev.raw_ref.file);
@@ -359,7 +392,10 @@ export async function run(a, { environment = {}, budgetTokens, silent = false } 
       k[ev.kind] = (k[ev.kind] ?? 0) + 1;
       if (ev.ts_ms < first) first = ev.ts_ms;
       if (ev.ts_ms > last) last = ev.ts_ms;
-      if (ev.family) totals.by_family[ev.family] = (totals.by_family[ev.family] ?? 0) + 1;
+      if (ev.family) {
+        totals.by_family[ev.family] = (totals.by_family[ev.family] ?? 0) + 1;
+        if (!NOT_SECURITY.has(ev.family)) security += 1;
+      }
       if (ev.stage) totals.by_stage[ev.stage] = (totals.by_stage[ev.stage] ?? 0) + 1;
       if (ev.event_type) totals.by_type[ev.event_type] = (totals.by_type[ev.event_type] ?? 0) + 1;
       if (ev.kind === 'web') totals.web_requests += 1;
@@ -367,9 +403,14 @@ export async function run(a, { environment = {}, budgetTokens, silent = false } 
         totals.injections += 1;
         if (injections.length < 50) injections.push(ev);
       }
-      index.feed(ev);
+      // trafego web comum nao vira assinatura: e volume, nao sinal (a contagem
+      // por status fica em totals); o indice guarda o que interessa a seguranca
+      if (ev.event_type === 'web.request' || ev.event_type === 'web.crawler') totals.web_status[ev.http.status >= 500 ? '5xx' : ev.http.status >= 400 ? '4xx' : ev.http.status >= 300 ? '3xx' : '2xx'] += 1;
+      else index.feed(ev);
       actors.feed(ev);
       logins.feed(ev);
+      // a Guarda roda DEPOIS dos logins: o evento ja sabe a que sessao pertence
+      guard.feed(ev);
       if (!ev.family || ev.family === 'operacional') bursts.feed(ev);
       if (ev.level === 'err' && ev.family && ev.family !== 'operacional' && notable.length < 300) notable.push(ev);
       if ((n & 2047) === 0) refresh();
@@ -393,14 +434,22 @@ export async function run(a, { environment = {}, budgetTokens, silent = false } 
     }
 
     const iso = (ms) => (Number.isFinite(ms) ? new Date(Math.floor(ms)).toISOString() : null);
+    // a Guarda fecha primeiro: IP que aparece num caso e invasor, mesmo sem
+    // nenhuma falha de senha (ex.: quem entra pela porta dos fundos criada antes)
+    const g = guard.end();
+    const caseIps = new Set(g.cases.flatMap((c) => c.entities.ips));
     a.result = {
       totals,
       sources,
       window: { from: iso(first), to: iso(last) },
       groups: index.groups(),
-      actors: actors.result(),
+      actors: actors.result({ invaders: caseIps }),
       logins: logins.end(),
       bursts: bursts.end(),
+      alerts: g.alerts,
+      cases: g.cases,
+      alerts_by_rule: g.by_rule,
+      alerts_dropped: g.dropped,
       notable,
       injections,
     };
@@ -500,6 +549,7 @@ export function overview(a) {
     window: c.window,
     sources: c.sources,
     alerts: c.alerts,
+    alerts_by_rule: c.alerts_by_rule,
     cases: c.cases,
     actors: c.actors,
     background: c.background,

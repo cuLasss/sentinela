@@ -1,0 +1,20 @@
+title: Requisição de ataque respondida com sucesso (2xx)
+id: web-exploracao-com-sucesso
+status: stable
+description: >
+  Uma requisição com padrão de ataque recebeu resposta 2xx. Não prova que o
+  ataque funcionou, mas é o ponto onde a investigação precisa olhar a aplicação.
+level: high
+stage: acesso_inicial
+tags: [attack.initial_access, attack.t1190]
+detection:
+  sucesso:
+    event_type: web.attack
+    http.status|gte: 200
+    http.status|lt: 300
+group-by: [src_ip]
+summary: "requisição de ataque de {src_ip} respondida com {status}: {path}"
+falsepositives:
+  - Página que devolve 200 para qualquer entrada (confira o tamanho e o conteúdo da resposta)
+response:
+  - Revisar o log da aplicação nesse horário e testar a rota em ambiente seguro

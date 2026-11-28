@@ -93,6 +93,15 @@ export function mountAnalysisRoutes(app) {
 
   app.get('/api/scenarios', (_req, res) => ok(res, { scenarios: listScenarios() }));
 
+  /** As regras da Guarda, com o YAML de cada uma: deteccao auditavel, nao caixa-preta. */
+  app.get('/api/rules', (_req, res) => {
+    try {
+      ok(res, { rules: an.listRules() });
+    } catch (err) {
+      fail(res, 500, `regras invalidas: ${err.message}`);
+    }
+  });
+
   /** Cenario de demonstracao: pipeline real, sobre logs sinteticos do repositorio. */
   app.post('/api/analysis/demo', async (req, res) => {
     if (!capacityGuard(res)) return;

@@ -1,0 +1,19 @@
+title: Acesso a possível web shell
+id: web-shell
+status: stable
+description: >
+  Requisição a um script com parâmetro de comando (?cmd=, ?exec=) respondida com
+  sucesso. Web shell é controle remoto do servidor pelo navegador.
+level: critical
+stage: persistencia
+tags: [attack.persistence, attack.t1505.003]
+detection:
+  shell:
+    event_type: web.webshell
+    http.status|lt: 400
+group-by: [src_ip]
+summary: "{src_ip} acessou {path} com resposta {status}"
+falsepositives:
+  - Ferramenta administrativa legada com parâmetro "cmd"
+response:
+  - Remover o arquivo após copiá-lo para perícia e descobrir como ele foi enviado

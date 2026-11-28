@@ -1,0 +1,21 @@
+title: Login por senha vindo da internet
+id: ssh-login-senha-externo
+status: stable
+description: >
+  Login SSH aceito por SENHA a partir de um IP público. Não é ataque por si só,
+  mas é a fraqueza que torna a força bruta possível: com login só por chave,
+  adivinhar senha não adianta.
+level: low
+stage: acesso_inicial
+tags: [attack.initial_access, attack.t1078]
+detection:
+  senha_externa:
+    event_type: [auth.ssh.accepted, auth.ssh.root_accepted]
+    auth_method: password
+    src_ip|private: false
+group-by: [src_ip, user]
+summary: "login por senha como {user} a partir do IP público {src_ip}"
+falsepositives:
+  - Acesso emergencial de administrador fora da VPN
+response:
+  - Desativar PasswordAuthentication no sshd e exigir chave (ou VPN)
