@@ -11,7 +11,7 @@ tags: [attack.initial_access, attack.t1078]
 detection:
   senha_externa:
     event_type: [auth.ssh.accepted, auth.ssh.root_accepted]
-    auth_method: password
+    auth_method: [password, keyboard-interactive/pam]
     src_ip|private: false
 group-by: [src_ip, user]
 summary: "login por senha como {user} a partir do IP público {src_ip}"

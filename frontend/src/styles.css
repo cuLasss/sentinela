@@ -472,7 +472,8 @@ textarea {
   --c: var(--high);
   --cs: var(--high-soft);
 }
-.sev-media {
+.sev-media,
+.role-suspeito {
   --c: var(--med);
   --cs: var(--med-soft);
 }

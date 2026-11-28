@@ -146,9 +146,14 @@ test('revisao: cinco senhas erradas de manha e o login certo a noite sao o admin
   const idx = createActorIndex();
   for (let i = 0; i < 5; i++) idx.feed(fail('198.51.100.20', t + i * 30_000));
   idx.feed(ok('198.51.100.20', t + 10 * 3_600_000)); // 10 h depois
-  for (let i = 0; i < 5; i++) idx.feed(fail('203.0.113.47', t + i * 2_000));
+  // a rajada que prova invasao e a mesma da regra critica: 8 senhas erradas em 15 min
+  for (let i = 0; i < 8; i++) idx.feed(fail('203.0.113.47', t + i * 2_000));
   idx.feed(ok('203.0.113.47', t + 60_000)); // logo depois da rajada
+  // juri 3: cinco erradas e o login logo depois e o admin digitando errado — suspeito, nao invasor
+  for (let i = 0; i < 5; i++) idx.feed(fail('198.51.100.23', t + i * 7_000));
+  idx.feed(ok('198.51.100.23', t + 90_000));
   const role = (ip) => idx.result().top.find((a) => a.ip === ip)?.role;
   assert.equal(role('203.0.113.47'), 'invasor');
   assert.notEqual(role('198.51.100.20'), 'invasor');
+  assert.equal(role('198.51.100.23'), 'suspeito');
 });

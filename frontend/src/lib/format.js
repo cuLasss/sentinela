@@ -35,6 +35,7 @@ export const SEV_RANK = { critica: 4, alta: 3, media: 2, baixa: 1, info: 0 };
 
 export const ROLE = {
   invasor: 'Invasor',
+  suspeito: 'Acesso suspeito',
   atacante: 'Atacante sem sucesso',
   ruido: 'Ruído de fundo',
   crawler: 'Robô de busca',
@@ -43,6 +44,7 @@ export const ROLE = {
 };
 export const ROLE_HELP = {
   invasor: 'tentou e conseguiu acesso',
+  suspeito: 'entrou depois de tentativas, sem prova de invasão (pode ser o dono da conta errando a senha: confirme com ele)',
   atacante: 'atacou de forma sistemática, sem acesso',
   ruido: 'poucas tentativas soltas: o barulho comum da internet',
   crawler: 'robô de busca conhecido, sem sinal de ataque',

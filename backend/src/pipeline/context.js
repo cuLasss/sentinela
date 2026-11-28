@@ -36,6 +36,7 @@ const LV = { err: 'ERR ', warning: 'WARN', info: 'info', debug: 'dbg ' };
 
 const ROLE_LABEL = {
   invasor: 'invasor',
+  suspeito: 'acesso suspeito (entrou depois de tentativas, sem prova de invasao)',
   atacante: 'atacante sem sucesso',
   ruido: 'ruído de fundo',
   crawler: 'crawler',
@@ -43,37 +44,68 @@ const ROLE_LABEL = {
   normal: 'normal',
 };
 
+const SEV_RANK = { info: 0, baixa: 1, media: 2, alta: 3, critica: 4 };
+const ACCEPTED = new Set(['auth.ssh.accepted', 'auth.ssh.root_accepted']);
+const plural = (k, one, many) => (k === 1 ? one : many);
+
+/** Por que um IP que entrou e suspeito, em uma frase (o que ele fez alem de entrar). */
+function suspectWhy(a) {
+  const acc = a.ssh.accepted[0];
+  const as = acc?.user ? ` como ${acc.user}` : '';
+  const web = Object.values(a.web.attacks ?? {}).reduce((s, k) => s + k, 0);
+  const did = a.ssh.failed ? `depois de ${n(a.ssh.failed)} ${plural(a.ssh.failed, 'senha errada', 'senhas erradas')}` : web ? `e também atacou o site (${n(web)} ${plural(web, 'requisição', 'requisições')})` : 'e também escreveu texto dirigido a uma IA';
+  return `${a.ip} entrou${as} ${did}`;
+}
+
 /** Avaliacao preliminar por regra: o ponto de partida que o modelo pode refutar. */
-export function assess({ actors, logins, bursts, alerts = [], cases = [] }) {
+export function assess({ actors, logins, bursts, cases = [] }) {
   const invasores = actors.top.filter((a) => a.role === 'invasor');
+  const suspeitos = actors.top.filter((a) => a.role === 'suspeito');
   const atacantes = actors.top.filter((a) => a.role === 'atacante');
   const suspicious = logins.sessions.filter((s) => s.suspicious > 0);
-  const severeStages = new Set(['escalada', 'persistencia', 'evasao']);
-  const attackAlerts = alerts.filter((al) => al.category !== 'operacional');
   const stages = new Set([...suspicious.flatMap((s) => s.stages), ...cases.flatMap((c) => c.stages ?? [])]);
   const burstErrors = bursts.sessions.filter((b) => b.verdict === 'falha');
+  // a manchete usa a severidade do caso mais grave: o mesmo numero da tela do caso
+  const top = cases.reduce((m, c) => (SEV_RANK[c.severity] > SEV_RANK[m] ? c.severity : m), 'info');
+  // confirmado = caso com PROVA: critico (acesso do invasor comprovado, conta com
+  // UID 0, shell reverso; ver guard.js) ou com o IP de acesso provado. A conta de
+  // senhas erradas de um IP, sozinha, nunca confirma nada
+  const proven = cases.filter((c) => c.severity === 'critica' || c.entities?.access_ips?.length);
+  const sessionsWhy = () => {
+    const all = suspicious.every((s) => s.clean);
+    return `${suspicious.length} ${plural(suspicious.length, 'sessão', 'sessões')} de login com comandos que pedem conferência${all ? ` (por chave, de IP sem nenhum sinal de ataque: provável rotina de administrador)` : ', sem tentativa prévia de força bruta registrada'}`;
+  };
 
   let verdict = 'sem_sinal';
   let severity = 'baixa';
   const why = [];
-  if (invasores.length || cases.some((c) => c.severity === 'critica') || attackAlerts.some((al) => al.severity === 'critica')) {
+  if (proven.length) {
     verdict = 'incidente_confirmado';
-    severity = [...stages].some((s) => severeStages.has(s)) ? 'critica' : 'alta';
+    severity = top;
     const lead = cases[0];
-    if (lead) {
-      const hosts = lead.entities.hosts.length ? ` em ${lead.entities.hosts.join(', ')}` : '';
-      const more = cases.length > 1 ? ` (e mais ${cases.length - 1} caso${cases.length > 2 ? 's' : ''})` : '';
-      why.push(`${lead.title}${hosts}: ${lead.stages.length} de ${STAGES.length} fases do ataque observadas, ${lead.entities.ips.length} IP${lead.entities.ips.length > 1 ? 's' : ''} envolvido${lead.entities.ips.length > 1 ? 's' : ''}${more}.`);
-    }
+    const hosts = lead.entities.hosts.length ? ` em ${lead.entities.hosts.join(', ')}` : '';
+    const more = cases.length > 1 ? ` (e mais ${cases.length - 1} caso${cases.length > 2 ? 's' : ''})` : '';
+    why.push(`${lead.title}${hosts}: ${lead.stages.length} de ${STAGES.length} fases do ataque observadas, ${lead.entities.ips.length} IP${lead.entities.ips.length > 1 ? 's' : ''} envolvido${lead.entities.ips.length > 1 ? 's' : ''}${more}.`);
     if (invasores.length) why.push(`${invasores.length} ${invasores.length > 1 ? 'IPs obtiveram' : 'IP obteve'} acesso ao servidor`);
     if (suspicious.length) why.push(`${suspicious.length} ${suspicious.length > 1 ? 'sessões' : 'sessão'} de login com comandos suspeitos (fases: ${[...stages].map((s) => STAGE_LABEL[s] ?? s).join(', ')})`);
-  } else if (suspicious.length || cases.length) {
-    // caso aberto pela Guarda (alerta alto) sem acesso comprovado: suspeito,
-    // nunca "operacional" — o alerta existe e precisa de olhar humano
+  } else if (cases.length || suspicious.length || suspeitos.length || invasores.length) {
+    // caso aberto pela Guarda (alerta alto) sem prova, ou alguem que entrou depois
+    // de errar: suspeito, nunca "operacional" — precisa de olhar humano
     verdict = 'atividade_suspeita';
-    severity = [...stages].some((s) => severeStages.has(s)) || cases.length ? 'alta' : 'media';
-    if (cases.length) why.push(`${cases[0].title}${cases.length > 1 ? ` (e mais ${cases.length - 1})` : ''}: a Guarda abriu um caso, sem acesso comprovado.`);
-    if (suspicious.length) why.push(`${suspicious.length} ${suspicious.length > 1 ? 'sessões' : 'sessão'} de login com comandos suspeitos, sem tentativa prévia de força bruta registrada`);
+    // sem caso (so alerta medio na fila de triagem): media
+    severity = cases.length ? top : 'media';
+    if (cases.length) {
+      const lead = cases[0];
+      const more = cases.length > 1 ? ` (e mais ${cases.length - 1})` : '';
+      // caso com login aceito: houve acesso, o que falta e saber de quem
+      const login = (lead.evidence ?? []).some((e) => ACCEPTED.has(e.event_type));
+      why.push(login ? `${lead.title}${more}: houve login aceito, sem prova de que foi o invasor — confirme com o dono da conta.` : `${lead.title}${more}: a Guarda abriu um caso, sem acesso comprovado.`);
+    } else if (suspeitos.length) {
+      why.push(`${suspectWhy(suspeitos[0])}${suspeitos.length > 1 ? ` (e mais ${suspeitos.length - 1} IP${suspeitos.length > 2 ? 's' : ''})` : ''}: pode ser o dono da conta errando a senha — confirme com ele.`);
+    } else if (invasores.length) {
+      why.push(`${invasores.length} ${invasores.length > 1 ? 'IPs obtiveram' : 'IP obteve'} acesso depois de atacar, sem caso aberto pela Guarda.`);
+    }
+    if (suspicious.length) why.push(sessionsWhy());
   } else if (atacantes.length) {
     verdict = 'tentativa_sem_sucesso';
     severity = 'media';
@@ -131,7 +163,7 @@ export function buildIncidentContext(result, { budgetTokens = 12_000, environmen
   ids.seq = seq;
 
   const roleOf = new Map(actors.top.map((a) => [a.ip, a.role]));
-  const assessment = assess({ actors, logins, bursts, alerts, cases });
+  const assessment = assess({ actors, logins, bursts, cases });
   // nenhuma linha em formato que o Sentinela sabe ler (CloudTrail, Windows, log de
   // aplicacao): "sem sinal" soaria como "esta tudo bem". A verdade e "nao sei ler isto"
   const k = totals.kinds;
@@ -143,12 +175,12 @@ export function buildIncidentContext(result, { budgetTokens = 12_000, environmen
   // ── linha do tempo: escolhida por regra, em ordem cronologica ──
   const picked = new Set();
   const pick = (ev) => ev && picked.add(ev);
-  const relevantActors = actors.top.filter((a) => a.role === 'invasor' || a.role === 'atacante').slice(0, 8);
+  const relevantActors = actors.top.filter((a) => a.role === 'invasor' || a.role === 'suspeito' || a.role === 'atacante').slice(0, 8);
   for (const a of relevantActors) {
     a.samples.forEach(pick);
     pick(a.ssh.last_fail);
   }
-  const relevantLogins = logins.sessions.filter((s) => s.suspicious > 0 || ['invasor', 'atacante'].includes(roleOf.get(s.ip)));
+  const relevantLogins = logins.sessions.filter((s) => s.suspicious > 0 || ['invasor', 'suspeito', 'atacante'].includes(roleOf.get(s.ip)));
   for (const s of relevantLogins) [s.start_event, ...s.commands, s.end_event].forEach(pick);
   notable.forEach(pick);
   injections.forEach(pick);
@@ -327,6 +359,8 @@ function loginView(s, tag, roleOf) {
     suspicious: s.suspicious,
     stages: s.stages,
     ambiguous: s.ambiguous,
+    // por chave, de um IP sem nenhum sinal de ataque: o teto da rotina de admin vale
+    clean: Boolean(s.clean),
     start_event: tag(s.start_event),
     end_event: s.end_event ? tag(s.end_event) : null,
     commands: s.commands.map(tag),
@@ -379,8 +413,8 @@ function renderStable(ctx) {
     '',
     '<funil>',
     `janela: ${ctx.window?.from ?? 'n/d'} ate ${ctx.window?.to ?? 'n/d'}`,
-    `${n(f.lines)} linhas → ${n(f.records)} registros → ${n(f.security_events)} eventos de seguranca${f.web_requests ? ` (+ ${n(f.web_requests)} requisicoes web)` : ''} → ${n((roles.invasor ?? 0) + (roles.atacante ?? 0))} ator(es) com ataque sistematico → ${n(roles.invasor ?? 0)} com acesso obtido`,
-    `atores (IPs): ${n(f.actors_total)} no total · invasor ${n(roles.invasor)} · atacante sem sucesso ${n(roles.atacante)} · ruido de fundo ${n(roles.ruido)} · crawler ${n(roles.crawler)} · legitimo ${n(roles.legitimo)} · normal ${n(roles.normal)}`,
+    `${n(f.lines)} linhas → ${n(f.records)} registros → ${n(f.security_events)} eventos de seguranca${f.web_requests ? ` (+ ${n(f.web_requests)} requisicoes web)` : ''} → ${n((roles.invasor ?? 0) + (roles.suspeito ?? 0) + (roles.atacante ?? 0))} ator(es) com ataque sistematico → ${n((roles.invasor ?? 0) + (roles.suspeito ?? 0))} com acesso obtido${roles.suspeito ? ` (${n(roles.invasor ?? 0)} com invasao comprovada, ${n(roles.suspeito)} sem prova)` : ''}`,
+    `atores (IPs): ${n(f.actors_total)} no total · invasor ${n(roles.invasor)}${roles.suspeito ? ` · acesso suspeito ${n(roles.suspeito)}` : ''} · atacante sem sucesso ${n(roles.atacante)} · ruido de fundo ${n(roles.ruido)} · crawler ${n(roles.crawler)} · legitimo ${n(roles.legitimo)} · normal ${n(roles.normal)}`,
     fam ? `eventos por familia: ${fam}` : null,
     st ? `eventos por fase de ataque: ${st}` : null,
     `sessoes de login SSH: ${n(f.logins_total)} (${n(f.logins_suspicious)} com comandos suspeitos) · rajadas operacionais com erro: ${n(f.bursts_failed)} · tentativas de prompt injection: ${n(f.injections)}`,
@@ -458,7 +492,7 @@ function renderLogins(ctx, max) {
     out.push(
       `${s.id} ${s.user}@${s.host ?? '?'} de ${s.ip ?? '?'}${s.ip_role ? ` [${ROLE_LABEL[s.ip_role] ?? s.ip_role}]` : ''} via ${s.method ?? '?'} · ${hms(s.start_ts)} → ${s.end_ts ? hms(s.end_ts) : 'aberta no fim do lote'}${s.duration_s !== null ? ` (${s.duration_s} s)` : ''} · ${s.commands_total} comando(s), ${s.suspicious} suspeito(s)${s.stages.length ? ` · fases: ${s.stages.map((x) => STAGE_LABEL[x] ?? x).join(', ')}` : ''}${s.ambiguous ? ' · ATRIBUICAO AMBIGUA' : ''}`,
     );
-    if (s.suspicious > 0 || s.ip_role === 'invasor') {
+    if (s.suspicious > 0 || s.ip_role === 'invasor' || s.ip_role === 'suspeito') {
       out.push(`  ${evLine(ctx, s.start_event)}`);
       for (const id of s.commands) out.push(`  ${evLine(ctx, id)}`);
       if (s.end_event) out.push(`  ${evLine(ctx, s.end_event)}`);

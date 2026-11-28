@@ -6,6 +6,8 @@ description: >
   fica: mesmo sem a senha do root, aquela conta passa a mandar no servidor. Conta
   de serviço (www-data) nesse grupo é sinal quase certo de invasão.
 level: high
+# numa sessao por chave, de um IP sem nenhum sinal de ataque: rotina de admin
+teto_sessao_por_chave: medium
 stage: escalada
 tags: [attack.privilege_escalation, attack.t1098]
 detection:

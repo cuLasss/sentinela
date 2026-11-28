@@ -6,7 +6,7 @@ Node.js 20+ / Express. Lê logs em streaming, detecta com a Guarda, correlaciona
 npm install
 npm run cenario   # gera os cenários sintéticos de demonstração em ../samples
 npm start         # API em http://127.0.0.1:4000 (serve ../frontend/dist se existir)
-npm test          # 74 testes
+npm test          # 91 testes
 ```
 
 ## Mapa

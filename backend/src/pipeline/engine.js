@@ -20,6 +20,8 @@ import { createGuard } from '../security/guard.js';
 
 const NOT_SECURITY = new Set(['web', 'sistema', 'operacional', 'ruido']);
 const iso = (ms) => (Number.isFinite(ms) ? new Date(Math.floor(ms)).toISOString() : null);
+// login por chave: a senha adivinhada por robo nao abre esse tipo de sessao
+const KEY_METHODS = new Set(['publickey', 'hostbased', 'gssapi-with-mic']);
 
 export function createEngine(rules) {
   const index = createSignatureIndex();
@@ -89,8 +91,15 @@ export function createEngine(rules) {
     // sem nenhuma falha de senha (ex.: quem entra pela porta dos fundos criada
     // antes). So estar no caso nao basta: robo que tentou e falhou nao "invadiu"
     const catchAll = new Set([...fallbackSizes].filter(([, paths]) => paths.size >= 3).map(([bytes]) => bytes));
-    const g = guard.end({ catchAll });
     const loginsRes = logins.end();
+    // sessao por chave de um IP que nao fez nada hostil no lote: o que a Guarda
+    // achar ali sobe no maximo ate o teto da regra (rotina de administrador)
+    const cleanLogins = new Set();
+    for (const s of loginsRes.sessions) {
+      s.clean = KEY_METHODS.has(s.method) && Boolean(s.ip) && actors.quiet(s.ip);
+      if (s.clean) cleanLogins.add(s.id);
+    }
+    const g = guard.end({ catchAll, cleanLogins });
     // as fases do caso incluem o que foi feito DENTRO das sessoes do invasor,
     // nao so o que disparou regra (um "id" de reconhecimento e descoberta)
     for (const c of g.cases) {
@@ -126,7 +135,7 @@ export function createEngine(rules) {
       sources,
       window: { from: iso(first), to: iso(last) },
       groups: index.groups(),
-      actors: actors.result({ invaders: caseIps, catchAll }),
+      actors: actors.result({ invaders: caseIps, suspects: new Set(g.suspects), catchAll }),
       logins: loginsRes,
       bursts: final ? bursts.end() : bursts.snapshot(),
       alerts: g.alerts,

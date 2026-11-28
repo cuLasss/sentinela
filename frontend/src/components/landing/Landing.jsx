@@ -149,7 +149,7 @@ function Hero({ onLive }) {
             código aberto (MIT)
           </a>
           <span aria-hidden="true">·</span>
-          <span>74 testes automatizados</span>
+          <span>91 testes automatizados</span>
         </p>
       </div>
       <button type="button" className="ld-down" onClick={() => scrollToId('testar')} aria-label="Ir para o teste">
@@ -264,7 +264,7 @@ function LiveSection({ onLive }) {
 const PIPE = [
   ['Leitura', 'em streaming, linha a linha: syslog, journald, nginx, Apache, .csv e .zip'],
   ['Normalização', 'cada linha vira um evento: quem, de onde, o quê (SSH, sudo, cron, web)'],
-  ['Guarda', '25 regras abertas em YAML, com correlação no tempo e confirmação de acesso'],
+  ['Guarda', '29 regras abertas em YAML, com correlação no tempo e confirmação de acesso'],
   ['Casos', 'alertas que dividem IP, conta ou arquivo viram uma história só, com as fases do ataque'],
   ['Relatório', 'três hipóteses e cada fato com a linha citada; a auditoria reprova citação inventada'],
 ];
@@ -454,7 +454,7 @@ const FAQ = [
   ['Ele bloqueia o ataque sozinho?', 'Não, de propósito. Ele só lê e não executa nada no seu servidor. Quando abre um caso, entrega os comandos de contenção prontos (guardar as provas, bloquear o IP, travar a conta, tirar o arquivo do ar) para você revisar e rodar.'],
   ['Funciona no meu servidor?', 'Linux com auth.log ou secure, syslog ou journald, e access.log do nginx ou do Apache. O instalador cobre Ubuntu 24.04, em x86_64 ou ARM. Pelo navegador, aceita esses formatos, .csv e .zip.'],
   ['Por que não um SIEM (Wazuh, Splunk) ou o fail2ban?', 'SIEMs são ótimos para quem tem uma equipe olhando painel. O Sentinela é para quem não tem: um comando para instalar, um aviso por história em vez de mil alertas, e a linha do log junto. Já o fail2ban e o CrowdSec bloqueiam quem erra senha demais, e fazem isso bem; o Sentinela responde outra pergunta: alguém entrou, e o que fez depois? Dá para usar junto com qualquer um deles.'],
-  ['Isso foi feito durante o hackathon?', '78% do código atual (18.790 de 23.923 linhas) foi escrito durante o Hack Brasil 2026: as 25 regras da Guarda, a correlação em casos, o laboratório, o modo vigia, o "Conter agora" e esta interface. Vieram do nosso projeto de código aberto anterior, declarado no primeiro commit do repositório: o motor que lê milhões de linhas, a classificação básica do sshd, a auditoria das citações e o isolamento do log no prompt da IA.'],
+  ['Isso foi feito durante o hackathon?', '78% do código atual (18.790 de 23.923 linhas) foi escrito durante o Hack Brasil 2026: as 29 regras da Guarda, a correlação em casos, o laboratório, o modo vigia, o "Conter agora" e esta interface. Vieram do nosso projeto de código aberto anterior, declarado no primeiro commit do repositório: o motor que lê milhões de linhas, a classificação básica do sshd, a auditoria das citações e o isolamento do log no prompt da IA.'],
 ];
 
 function Faq() {
@@ -549,7 +549,7 @@ function Start({ onLive, onTool, notify }) {
           </article>
         </div>
         <p className="ld-repo">
-          <Icon name="book" size={18} /> Código aberto (MIT), regras em YAML e 74 testes:{' '}
+          <Icon name="book" size={18} /> Código aberto (MIT), regras em YAML e 91 testes:{' '}
           <a href={REPO} target="_blank" rel="noopener noreferrer">
             github.com/cuLasss/sentinela
           </a>

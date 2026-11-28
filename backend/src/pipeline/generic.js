@@ -262,10 +262,24 @@ async function head(filePath, n = 60) {
   return lines;
 }
 
+// journald exportado (journalctl -o json): um objeto JSON por linha. Tem virgula
+// e a palavra MESSAGE, entao o teste de CSV o pegaria por engano
+function isJournalLine(line) {
+  const s = line.trim();
+  if (!s.startsWith('{') || !s.endsWith('}')) return false;
+  try {
+    const j = JSON.parse(s);
+    return j !== null && typeof j === 'object' && 'MESSAGE' in j && ('__REALTIME_TIMESTAMP' in j || '_SOURCE_REALTIME_TIMESTAMP' in j);
+  } catch {
+    return false;
+  }
+}
+
 export async function detectFormat(filePath) {
   const lines = await head(filePath);
   const first = lines.find((l) => l.trim());
   if (!first) return 'generic';
+  if (isJournalLine(first)) return 'journald';
   // access log tambem tem virgula e aspas: so e CSV se o cabecalho parecer cabecalho
   if (/\.csv$/i.test(filePath) || (csvSeparator(first) && CSV_HEADER_RE.test(first) && !findTimestamp(first, { last: -1 }))) return 'csv';
   return 'generic';
@@ -352,6 +366,62 @@ async function* iterateCsv(filePath, stats) {
   }
 }
 
+// ─────────────────────────────── journald ────────────────────────────────────
+
+// PRIORITY do syslog: 0-3 erro, 4 aviso, 5-6 info, 7 debug
+const PRIORITY = ['err', 'err', 'err', 'err', 'warning', 'info', 'info', 'debug'];
+// o nome do programa entra no lugar do "sshd[1201]:" do syslog: so o que a regex aceita
+const SAFE_PROGRAM = /^[A-Za-z0-9_][\w./@-]{0,63}$/;
+const SAFE_HOST = /^[A-Za-z0-9][\w.-]{0,253}$/;
+
+/** MESSAGE vem como array de bytes quando a linha nao e UTF-8 limpo. */
+const journalText = (m) => (typeof m === 'string' ? m : Array.isArray(m) ? Buffer.from(m).toString('utf8') : m === null || m === undefined ? '' : String(m));
+
+/**
+ * `journalctl -o json`: cada linha vira a mesma linha que o rsyslog gravaria
+ * ("web-01 sshd[1201]: Failed password ..."), e dali segue o caminho do syslog.
+ * O horario e o __REALTIME_TIMESTAMP (microssegundos desde 1970, em UTC).
+ */
+async function* iterateJournald(filePath, stats) {
+  const file = basename(filePath);
+  let lineNo = 0;
+  for await (const lines of readLineBatches(filePath, stats)) {
+    const out = [];
+    for (const raw of lines) {
+      lineNo += 1;
+      stats.lines += 1;
+      const line = cleanLine(raw);
+      if (!line.trim()) continue;
+      let j;
+      try {
+        j = JSON.parse(line);
+      } catch {
+        stats.orphans += 1; // linha cortada ou que nao e do journald
+        continue;
+      }
+      const us = Number(j?.__REALTIME_TIMESTAMP ?? j?._SOURCE_REALTIME_TIMESTAMP);
+      const msg = journalText(j?.MESSAGE).replace(/\s+$/, '');
+      if (!Number.isFinite(us) || !msg) {
+        stats.orphans += 1;
+        continue;
+      }
+      const ident = String(j.SYSLOG_IDENTIFIER ?? j._COMM ?? 'journal');
+      const program = SAFE_PROGRAM.test(ident) ? ident : 'journal';
+      const pid = /^\d{1,10}$/.test(String(j._PID ?? j.SYSLOG_PID ?? '')) ? `[${j._PID ?? j.SYSLOG_PID}]` : '';
+      const host = SAFE_HOST.test(String(j._HOSTNAME ?? '')) ? j._HOSTNAME : 'localhost';
+      const prio = PRIORITY[Number(j.PRIORITY)] ?? null;
+      stats.records += 1;
+      // epoch e UTC por definicao: o fuso e explicito
+      stats.with_tz = (stats.with_tz ?? 0) + 1;
+      const message = `${host} ${program}${pid}: ${msg}`;
+      // `line` e o texto da mensagem: um access log do nginx mandado ao journald
+      // continua sendo lido como access log
+      out.push(makeEvent({ ts_ms: us / 1000, level: prio, message, line: msg.split('\n', 1)[0], file, line_no: lineNo, multiline: msg.includes('\n') }));
+    }
+    if (out.length) yield out;
+  }
+}
+
 // ─────────────────────────────── generico ────────────────────────────────────
 
 async function* iterateGeneric(filePath, stats) {
@@ -417,7 +487,7 @@ async function* iterateGeneric(filePath, stats) {
 export async function openSource(filePath) {
   const format = await detectFormat(filePath);
   const stats = { file: basename(filePath), format, lines: 0, records: 0, preamble: 0, orphans: 0, bytes_read: 0 };
-  const batches = format === 'csv' ? iterateCsv(filePath, stats) : iterateGeneric(filePath, stats);
+  const batches = format === 'csv' ? iterateCsv(filePath, stats) : format === 'journald' ? iterateJournald(filePath, stats) : iterateGeneric(filePath, stats);
   return { format, stats, batches };
 }
 

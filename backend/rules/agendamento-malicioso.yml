@@ -6,6 +6,8 @@ description: >
   (curl, wget, /dev/tcp) — instalada pelo terminal (sudo) ou pelo web shell. É como o invasor garante a volta: mesmo que o acesso caia, o servidor
   busca a ferramenta de novo a cada poucos minutos.
 level: high
+# numa sessao por chave, de um IP sem nenhum sinal de ataque: rotina de admin
+teto_sessao_por_chave: medium
 stage: persistencia
 tags: [attack.persistence, attack.t1053.003]
 detection:

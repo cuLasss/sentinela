@@ -19,8 +19,21 @@
  *                condition: "a and not b" (regra de evento unico)
  *   correlation: type, rules, group-by, timespan, condition/min-count, field,
  *                aliases (mesmo ator com campos diferentes em cada etapa)
+ *                temporal_ordered: max-count (teto da etapa A), min-span (as
+ *                falhas espalhadas por pelo menos esse tempo)
+ *                distributed_then_access: min-distinct, min-distinct-user,
+ *                min-fails-one-ip e acesso (errou: quem entrou tambem errou;
+ *                novo: quem entrou nao tinha errado nenhuma)
  *   summary:     frase do alerta com {placeholders}
+ *   prova_acesso: sempre | com_outro (o login do alerta prova a invasao) |
+ *                suspeita (o IP do login vira "suspeito", sem confirmar nada)
+ *   teto_sessao_por_chave: nivel maximo quando tudo aconteceu numa sessao por
+ *                chave, de um IP sem nenhum sinal de ataque (rotina de admin)
  *   falsepositives, response
+ *
+ * Nivel critical e PROVA: so regra que confirma o incidente sozinha (acesso do
+ * invasor comprovado, conta com UID 0, shell reverso). O que precisa de outro
+ * sinal para virar incidente fica em high.
  *
  * Modificadores: contains, startswith, endswith, re, exists, private, gte, gt,
  * lte, lt. Lista de valores = OU. Varios campos na selecao = E.
@@ -185,6 +198,13 @@ const mitreFromTags = (tags = []) =>
     .map((t) => (/^attack\.t\d{4}(\.\d{3})?$/i.test(t) ? t.slice(7).toUpperCase() : /^atlas\.aml\.t\d{4}$/i.test(t) ? t.slice(6).toUpperCase() : null))
     .filter(Boolean);
 
+function capOf(doc, where) {
+  const v = doc.teto_sessao_por_chave;
+  if (v === undefined || v === null) return null;
+  if (!LEVELS[v]) throw new Error(`${where}: teto_sessao_por_chave "${v}" invalido (use ${Object.keys(LEVELS).join(', ')})`);
+  return LEVELS[v];
+}
+
 export function compileRule(doc, source = 'regra') {
   const where = `${source}`;
   if (!doc || typeof doc !== 'object') throw new Error(`${where}: arquivo vazio ou invalido`);
@@ -219,12 +239,18 @@ export function compileRule(doc, source = 'regra') {
       gte: Number(threshold.gte ?? (threshold.gt !== undefined ? Number(threshold.gt) + 1 : 1)),
       field: c.field ?? null,
       minCount: c['min-count'] ?? {},
+      maxCount: c['max-count'] ?? {},
+      minSpan: c['min-span'] ? parseDuration(c['min-span'], `${where}.correlation.min-span`) : 0,
       // distributed_then_access: IPs diferentes errando no grupo, e quantos deles
       // miraram a conta que entrou
       minDistinct: Number(c['min-distinct'] ?? 8),
       minDistinctUser: Number(c['min-distinct-user'] ?? 3),
+      // um IP so que martelou a conta (forca bruta concentrada, nao spray)
+      minFailsOneIp: Number(c['min-fails-one-ip'] ?? 0),
+      access: c.acesso ?? 'errou',
     };
     if (c.type === 'value_count' && !correlation.field) throw new Error(`${where}: value_count precisa de correlation.field`);
+    if (!['errou', 'novo'].includes(correlation.access)) throw new Error(`${where}: correlation.acesso "${c.acesso}" invalido (use errou ou novo)`);
   } else {
     const expr = doc.detection.condition ?? (names.size === 1 ? [...names][0] : null);
     if (!expr) throw new Error(`${where}: com mais de uma selecao, detection.condition e obrigatoria`);
@@ -248,7 +274,8 @@ export function compileRule(doc, source = 'regra') {
     mitre: mitreFromTags(doc.tags),
     summary: doc.summary ? String(doc.summary) : null,
     caseTitle: doc.case_title ? String(doc.case_title) : null,
-    accessProof: ['sempre', 'com_outro'].includes(doc.prova_acesso) ? doc.prova_acesso : null,
+    accessProof: ['sempre', 'com_outro', 'suspeita'].includes(doc.prova_acesso) ? doc.prova_acesso : null,
+    cap: capOf(doc, where),
     falsepositives: doc.falsepositives ?? [],
     response: doc.response ?? [],
     window: correlation?.window ?? parseDuration(doc.dedup ?? '30m', `${where}.dedup`),
@@ -447,7 +474,8 @@ export function createGuard(rules = loadRules()) {
     // cada um pouco — e um deles, que tambem errou, entra numa conta que estava
     // sendo mirada por varios. Nenhum IP sozinho parece insistente; o conjunto e
     // o ataque. O admin que so errou a propria senha no meio do ruido nao casa:
-    // a conta dele nao era alvo de varios IPs
+    // a conta dele nao era alvo de varios IPs. Com "acesso: novo", quem entra e
+    // um IP que NAO errou: a senha achada pelo robo, usada de outra maquina
     if (c.type === 'distributed_then_access') {
       const [a, b] = c.rules;
       const g = groupKey(rule, ev);
@@ -459,15 +487,28 @@ export function createGuard(rules = loadRules()) {
         const ips = new Set();
         const onUser = new Set();
         const mine = [];
+        // falhas na conta que entrou, por IP que nao e o do acesso
+        const byIp = new Map();
+        let top = 0;
+        let topIp = null;
         for (const e of st.q) {
           if (!e.src_ip) continue;
           ips.add(e.src_ip);
-          if (e.user && e.user === ev.user) onUser.add(e.src_ip);
+          if (e.user && e.user === ev.user) {
+            onUser.add(e.src_ip);
+            if (e.src_ip !== ev.src_ip) {
+              const k = (byIp.get(e.src_ip) ?? 0) + weight(e);
+              byIp.set(e.src_ip, k);
+              if (k > top) [top, topIp] = [k, e.src_ip];
+            }
+          }
           if (e.src_ip === ev.src_ip) mine.push(e);
         }
-        if (ips.size >= c.minDistinct && onUser.size >= c.minDistinctUser && mine.length) {
+        const accessOk = c.access === 'novo' ? !mine.length : mine.length > 0;
+        if (ips.size >= c.minDistinct && onUser.size >= c.minDistinctUser && top >= c.minFailsOneIp && accessOk) {
           const others = st.q.filter((e) => e.src_ip !== ev.src_ip && e.user === ev.user).slice(-2);
-          raise(rule, g, ev, { count: st.w + 1, seed: [...others, ...mine.slice(-2)], vars: { distinct: ips.size, on_user: onUser.size, a_count: st.w, gap: fmtSpan(ev.ts_ms - mine.at(-1).ts_ms) } });
+          const last = mine.at(-1) ?? others.at(-1);
+          raise(rule, g, ev, { count: st.w + 1, seed: [...others, ...mine.slice(-2)], vars: { distinct: ips.size, on_user: onUser.size, a_count: st.w, gap: last ? fmtSpan(ev.ts_ms - last.ts_ms) : '?', top, top_ip: topIp ?? '?' } });
           reset(st);
         }
         return;
@@ -490,8 +531,12 @@ export function createGuard(rules = loadRules()) {
       if (!st) return;
       within(st, ev.ts_ms, c.window);
       const need = Number(c.minCount[a] ?? 1);
-      if (st.w >= need && st.q.length) {
-        raise(rule, g, ev, { count: st.w + 1, seed: [...st.q.slice(0, EVIDENCE_HEAD - 1), st.q.at(-1)], vars: { a_count: st.w, gap: fmtSpan(ev.ts_ms - st.q.at(-1).ts_ms) } });
+      // teto: "poucas" falhas e outra historia que "muitas" (cada uma tem a sua regra)
+      const most = c.maxCount[a] !== undefined ? Number(c.maxCount[a]) : Infinity;
+      // espalhadas: a rajada curta e de outra regra; aqui e a forca bruta lenta
+      const spread = st.q.length ? st.q.at(-1).ts_ms - st.q[0].ts_ms : 0;
+      if (st.w >= need && st.w <= most && st.q.length && spread >= c.minSpan) {
+        raise(rule, g, ev, { count: st.w + 1, seed: [...st.q.slice(0, EVIDENCE_HEAD - 1), st.q.at(-1)], vars: { a_count: st.w, gap: fmtSpan(ev.ts_ms - st.q.at(-1).ts_ms), spread: fmtSpan(spread) } });
         reset(st);
       }
       return;
@@ -520,9 +565,10 @@ export function createGuard(rules = loadRules()) {
      * devolve com 200 para qualquer caminho, como um SPA). Alerta que so se
      * sustenta num 200 desse tamanho nao prova execucao e cai para baixa.
      */
-    end({ catchAll = new Set() } = {}) {
-      const finalized = alerts.map(finalizeAlert).map((al) => suppressCatchAll(al, catchAll));
-      return { alerts: finalized, cases: buildCases(finalized), by_rule: summarizeByRule(finalized), dropped, catch_all: [...catchAll] };
+    end({ catchAll = new Set(), cleanLogins = null } = {}) {
+      const suppressed = alerts.map(finalizeAlert).map((al) => suppressCatchAll(al, catchAll));
+      const finalized = cleanLogins ? capCleanSessions(suppressed, cleanLogins) : suppressed;
+      return { alerts: finalized, cases: buildCases(finalized), by_rule: summarizeByRule(finalized), dropped, catch_all: [...catchAll], suspects: suspectIps(finalized) };
     },
   };
 }
@@ -579,7 +625,51 @@ function finalizeAlert(a) {
     response: r.response,
     case_title: r.caseTitle,
     access_proof: r.accessProof,
+    cap: r.cap,
   };
+}
+
+// ─────────────────────── sessao por chave (rotina de admin) ───────────────────
+// Numa sessao aberta por CHAVE, de um IP que nao fez nada hostil no lote, o que
+// parece pos-exploracao costuma ser o administrador trabalhando: instalar um
+// exporter em /tmp, criar a conta da colega e por no sudo, desligar o firewall
+// por um minuto, esvaziar o syslog com o disco cheio. A regra diz ate onde vai
+// nesse caso (teto_sessao_por_chave) e o alerta fica na fila de triagem. O que
+// so invasor faz (UID 0, shell reverso) nao tem teto e "suja" a sessao inteira:
+// ai nada dela e rebaixado. Chave roubada e o risco aceito: a tela ainda mostra
+// a sessao como suspeita, so nao como caso aberto
+const sessionCommands = (al) => al.evidence.filter((e) => e.via === 'sudo');
+
+function capCleanSessions(alerts, clean) {
+  const tainted = new Set();
+  for (const al of alerts) {
+    if (al.cap || SEVERITY_RANK[al.severity] < SEVERITY_RANK.alta) continue;
+    for (const e of sessionCommands(al)) for (const id of e.login_ids ?? []) tainted.add(id);
+  }
+  return alerts.map((al) => {
+    if (!al.cap || SEVERITY_RANK[al.severity] <= SEVERITY_RANK[al.cap]) return al;
+    // todo comando do alerta veio de sudo numa sessao conhecida (cron e web shell nao)
+    const cmds = al.evidence.filter((e) => e.via);
+    if (!cmds.length || cmds.some((e) => e.via !== 'sudo' || !e.login_ids?.length)) return al;
+    const ids = [...cmds.flatMap((e) => e.login_ids), ...al.evidence.filter((e) => e.login_id).map((e) => e.login_id)];
+    if (!ids.every((id) => clean.has(id) && !tainted.has(id))) return al;
+    return {
+      ...al,
+      severity: al.cap,
+      capped: 'sessao_por_chave',
+      reason: `${al.reason} — numa sessão aberta por chave, de um IP sem nenhum sinal de ataque: provável rotina de administrador (confira com o dono da conta)`,
+    };
+  });
+}
+
+/** IPs cujo login um alerta apontou como acesso SUSPEITO (prova_acesso: suspeita). */
+function suspectIps(alerts) {
+  const out = new Set();
+  for (const al of alerts) {
+    if (al.access_proof !== 'suspeita' || al.suppressed) continue;
+    for (const e of al.evidence) if (e.src_ip && ACCEPTED.has(e.event_type)) out.add(e.src_ip);
+  }
+  return [...out];
 }
 
 // ──────────────────────── pagina padrao (catch-all) ───────────────────────────
@@ -615,7 +705,10 @@ const accessEvent = (e) => !e.catch_all && e.src_ip && (ACCEPTED.has(e.event_typ
 
 function accessIpsOf(members) {
   const proven = members.filter((m) => m.access_proof === 'sempre' && !m.suppressed);
-  const backed = proven.length ? members.filter((m) => m.access_proof === 'com_outro') : [];
+  // "com_outro" vale ao lado de outra prova: acesso comprovado ou alerta critico
+  // (critico e prova por definicao: conta com UID 0, shell reverso)
+  const other = proven.length || members.some((m) => m.severity === 'critica' && !m.suppressed);
+  const backed = other ? members.filter((m) => m.access_proof === 'com_outro') : [];
   return [...new Set([...proven, ...backed].flatMap((m) => m.evidence.filter(accessEvent).map((e) => e.src_ip)))];
 }
 

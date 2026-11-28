@@ -29,13 +29,17 @@ export function containmentSteps(c, alerts, events) {
   const steps = [{ title: 'Guardar as provas antes de mexer em qualquer coisa', cmds: ['sudo tar czf /root/evidencias-$(date +%F-%H%M).tgz /var/log'] }];
 
   const ips = c.entities.ips.filter((ip) => isIp(ip) && !PRIVATE.test(ip));
+  // caso com prova (critico, ou com o IP de acesso comprovado) fala em invasor; sem
+  // prova, o login pode ter sido do proprio dono da conta: confirmar antes de bloquear
+  const proven = c.severity === 'critica' || (c.entities.access_ips?.length ?? 0) > 0;
+  const firewallNote = 'Confira com sudo ufw status: com o ufw desligado, a regra fica guardada mas não vale (antes de ligar, libere o SSH: sudo ufw allow OpenSSH).';
   // "insert 1" poe o bloqueio na frente de qualquer liberacao; num ufw ainda sem
   // regra nenhuma ele falha ("Invalid position"), e o deny comum resolve
   if (ips.length)
     steps.push({
-      title: ips.length > 1 ? 'Bloquear os IPs do invasor' : 'Bloquear o IP do invasor',
+      title: proven ? (ips.length > 1 ? 'Bloquear os IPs do invasor' : 'Bloquear o IP do invasor') : ips.length > 1 ? 'Bloquear os IPs suspeitos, depois de confirmar' : 'Bloquear o IP suspeito, depois de confirmar',
       cmds: ips.map((ip) => `sudo ufw insert 1 deny from ${ip} || sudo ufw deny from ${ip}`),
-      note: 'Confira com sudo ufw status: com o ufw desligado, a regra fica guardada mas não vale (antes de ligar, libere o SSH: sudo ufw allow OpenSSH).',
+      note: proven ? firewallNote : `Sem prova de invasão: confirme com o dono da conta que o acesso não foi dele (um IP de casa ou do escritório também erra senha). ${firewallNote}`,
     });
 
   const out = (c.entities.iocs ?? []).filter((x) => IPV4.test(x) && !PRIVATE.test(x));
@@ -69,7 +73,10 @@ export function containmentSteps(c, alerts, events) {
   const created = new Set(evidence.filter((e) => e.type === 'privesc.uid0_account' || e.type === 'persistence.account').map((e) => e.target_user).filter(Boolean));
   for (const u of c.entities.users.filter((x) => !SERVICE.test(x))) {
     if (!LINUX_USER.test(u)) continue;
-    steps.push({ title: created.has(u) ? `Desativar a conta ${u}, criada pelo invasor` : `Travar a conta ${u} e derrubar as sessões dela`, cmds: [`sudo usermod -L -e 1 ${u}`, `sudo loginctl terminate-user ${u}`] });
+    steps.push({
+      title: created.has(u) ? `Desativar a conta ${u}, criada pelo invasor` : proven ? `Travar a conta ${u} e derrubar as sessões dela` : `Se o acesso não foi do dono: travar a conta ${u}`,
+      cmds: [`sudo usermod -L -e 1 ${u}`, `sudo loginctl terminate-user ${u}`],
+    });
   }
   return steps;
 }

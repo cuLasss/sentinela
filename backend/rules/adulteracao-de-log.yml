@@ -4,9 +4,14 @@ status: stable
 description: >
   Comando que apaga, trunca ou edita arquivos em /var/log, ou limpa o histórico
   do shell. Quem apaga rastro está escondendo algo: este alerta muda a pergunta
-  de "houve incidente?" para "o que mais foi apagado?".
+  de "houve incidente?" para "o que mais foi apagado?". Sozinho não confirma
+  invasão (o administrador esvazia o syslog quando o disco enche); junto de um
+  acesso comprovado, faz parte do caso.
 case_title: Rastros apagados
-level: critical
+# alto, nao critico: confirma o incidente so ao lado de outra prova
+level: high
+# numa sessao por chave de um IP sem sinal de ataque: disco cheio, rotina de admin
+teto_sessao_por_chave: medium
 stage: evasao
 tags: [attack.defense_evasion, attack.t1070.002, attack.t1070.003]
 detection:
@@ -15,7 +20,7 @@ detection:
 group-by: [host, user]
 summary: "{user} alterou logs do sistema em {host}: {cmd}"
 falsepositives:
-  - Rotina de rotação de log mal escrita (normalmente roda pelo logrotate, não por sudo interativo)
+  - Administrador liberando espaço em disco (truncate do syslog) ou rotação de log mal escrita
 response:
   - Tratar os logs locais como não confiáveis e usar a cópia centralizada (rsyslog ou journald remoto)
   - Preservar o disco para perícia antes de qualquer limpeza

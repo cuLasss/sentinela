@@ -110,7 +110,10 @@ export function buildRuleReport(ctx) {
   const postAccess = entryEv ? caseAlerts.some((al) => POST_STAGES.includes(al.stage) && al.first_ts >= entryEv.ts) : false;
   // sem caso: quem entrou (papel invasor) e sessoes com comando suspeito
   const invaders = ctx.actors.filter((a) => a.role === 'invasor');
+  // quem entrou depois de errar a senha ou de atacar, sem prova de invasao
+  const suspects = ctx.actors.filter((a) => a.role === 'suspeito');
   const susSessions = ctx.logins.filter((s) => s.suspicious > 0);
+  const suspectText = (a) => `${a.ip} entrou${a.ssh.accepted[0]?.user ? ` como ${a.ssh.accepted[0].user}` : ''}${a.ssh.failed ? ` depois de ${n(a.ssh.failed)} senha(s) errada(s)` : ' depois de atacar'} (${cite(a.evidence.slice(0, 2), a.ssh.accepted.slice(0, 1).map((x) => x.event_id))})`;
 
   // ── linha do tempo: falhas, varreduras e execucoes do mesmo cron viram UMA
   // linha (com o intervalo inteiro), na posicao da primeira ──
@@ -190,10 +193,11 @@ export function buildRuleReport(ctx) {
     prio.push('preservar evidência antes de limpar');
     parts.push(`O caso cobre as fases ${lead.stages.map((s) => STAGE_LABEL[s] ?? s).join(' → ')} [fonte:casos]. Prioridade agora: ${list(prio)}.`);
     resumo.push(parts.join(' '));
-  } else if (invaders.length || susSessions.length) {
+  } else if (invaders.length || susSessions.length || suspects.length) {
     // acesso ou comando suspeito que nenhuma regra alta ligou num caso
     const parts = [];
     if (invaders.length) parts.push(`${n(invaders.length)} IP(s) tentaram e obtiveram acesso ao servidor [fonte:atores]: ${invaders.slice(0, 3).map((a) => `${a.ip} (${cite(a.evidence.slice(0, 2))})`).join(', ')}.`);
+    if (suspects.length) parts.push(`${n(suspects.length)} IP(s) entraram depois de errar a senha ou de atacar, sem prova de invasão [fonte:atores]: ${suspects.slice(0, 3).map(suspectText).join('; ')}. Pode ser o dono da conta digitando errado.`);
     if (susSessions.length) parts.push(`${n(susSessions.length)} sessão(ões) de login rodaram comandos que merecem olhar humano [fonte:sessoes_de_login]: ${susSessions.slice(0, 3).map((s) => `${s.user} vindo de ${s.ip ?? '?'} em ${when(s.start_ts)} (${cite(s.start_event, s.commands.slice(0, 2))})`).join('; ')}.`);
     parts.push('A Guarda não abriu caso: nenhuma regra de severidade alta ligou esses eventos. Prioridade: confirmar com o dono de cada conta se o acesso e os comandos foram dele; se não foram, travar a conta e bloquear o IP.');
     resumo.push(parts.join(' '));
@@ -295,7 +299,7 @@ export function buildRuleReport(ctx) {
       const origin = entryInternal ? 'a partir da rede interna' : 'a partir de IP público';
       out.push(`- **Causa / falha** — login por senha ${entryInternal ? 'aceito no SSH' : 'exposto à internet'}. A favor: o acesso foi por SENHA ${origin} (${cite(sshEntry ?? pwd[0]?.evidence[0])})${pwd.length ? ` e houve ${pwd.length} login(s) por senha vindos de fora no caso [fonte:alertas]` : ''}. Contra: não demonstrado no contexto se a senha era fraca, repetida ou vazada. Teste: conferir \`PasswordAuthentication\` em /etc/ssh/sshd_config e a política de senha da conta afetada.`);
     } else if (!lead && pwdAll.length) {
-      out.push(`- **Causa / falha** — risco de configuração, sem incidente demonstrado: houve ${pwdAll.length} login(s) por SENHA vindos de IP público (${cite(pwdAll[0].evidence.at(-1))}) [fonte:alertas]. Contra: nenhum deles foi precedido de força bruta nem ligado a comando de pós-invasão. Teste: exigir login só por chave (\`PasswordAuthentication no\`) e confirmar com os donos das contas.`);
+      out.push(`- **Causa / falha** — risco de configuração, sem incidente demonstrado: houve ${pwdAll.length} login(s) por SENHA vindos de IP público (${cite(pwdAll[0].evidence.at(-1))}) [fonte:alertas]. Contra: ${suspects.some((a) => a.ssh.failed) ? 'houve senhas erradas antes de um deles, mas nenhum foi ligado a comando de pós-invasão' : 'nenhum deles foi precedido de força bruta nem ligado a comando de pós-invasão'}. Teste: exigir login só por chave (\`PasswordAuthentication no\`) e confirmar com os donos das contas.`);
     } else if (viaWeb && webUpload) {
       out.push(`- **Causa / falha** — envio de arquivo sem validação suficiente, com a pasta de uploads executando scripts. A favor: o formulário ${code(routeOf(ev(webUpload).http.path), 60)} aceitou o envio (${cite(webUpload)}) e o arquivo respondeu como programa em ${code(shellPath, 70)} (${cite(entry)}) [fonte:alertas]. Contra: não demonstrado no contexto qual verificação falhou (extensão, tipo declarado ou conteúdo do arquivo). Teste: em homologação, enviar um .php inofensivo pelo mesmo formulário e conferir se o servidor web executa scripts dentro de /uploads.`);
     } else if (viaWeb) {
@@ -321,9 +325,10 @@ export function buildRuleReport(ctx) {
             ? 'nenhuma evidência contrária no contexto; os comandos chegaram todos pelo mesmo script, vindos de IP externo'
             : 'nenhuma evidência contrária no contexto';
       out.push(`- **Ação de invasor** — cadeia ${lead.stages.map((s) => STAGE_LABEL[s] ?? s).join(' → ')}${mitre ? ` (técnicas ${mitre})` : ''}. A favor: ${caseAlerts.filter((al) => RANK[al.severity] >= 3).map((al) => `${al.title.toLowerCase()} (${cite(al.evidence.at(-1))})`).join('; ')}. Contra: ${against}. Teste: ${list(tests)}.`);
-    } else if (invaders.length || susSessions.length) {
+    } else if (invaders.length || susSessions.length || suspects.length) {
       const favor = [
         ...invaders.slice(0, 2).map((a) => `${a.ip} obteve acesso (${cite(a.evidence.slice(0, 2))})`),
+        ...suspects.slice(0, 2).map(suspectText),
         ...susSessions.slice(0, 2).map((s) => `a sessão de ${s.user} rodou ${n(s.suspicious)} comando(s) suspeito(s) (${cite(s.commands.slice(0, 2))})`),
       ];
       out.push(`- **Ação de invasor** — plausível, sem caso aberto. A favor: ${favor.join('; ')} [fonte:atores] [fonte:sessoes_de_login]. Contra: nenhuma regra de severidade alta casou; pode ser o dono da conta fazendo manutenção. Teste: confirmar com o dono da conta e revisar \`last\` e o histórico de comandos.`);
@@ -370,8 +375,8 @@ export function buildRuleReport(ctx) {
   } else if (lead) {
     const steps = caseAlerts.filter((al) => RANK[al.severity] >= 3);
     lines['Causa raiz'] = `Causa raiz não demonstrada: o caso ${lead.id} reúne ${uniq(steps.map((al) => `${al.title.toLowerCase()} (${cite(al.evidence.at(-1))})`)).join(', ') || 'alertas da Guarda'}, mas a porta de entrada — o login ou a requisição que deu o primeiro acesso — não está nos logs enviados [fonte:casos] [fonte:lacunas]. Teste: incluir no lote o auth.log e o access log do mesmo período.`;
-  } else if (invaders.length || susSessions.length) {
-    const what = [invaders.length ? `acesso obtido por ${list(invaders.slice(0, 3).map((a) => a.ip))} (${cite(invaders[0].evidence[0])})` : null, susSessions.length ? `comandos suspeitos em ${n(susSessions.length)} sessão(ões) de login (${cite(susSessions[0].start_event)})` : null].filter(Boolean);
+  } else if (invaders.length || susSessions.length || suspects.length) {
+    const what = [invaders.length ? `acesso obtido por ${list(invaders.slice(0, 3).map((a) => a.ip))} (${cite(invaders[0].evidence[0])})` : null, suspects.length ? `login de ${list(suspects.slice(0, 3).map((a) => a.ip))} depois de tentativas (${cite(suspects[0].ssh.accepted[0]?.event_id ?? suspects[0].evidence[0])})` : null, susSessions.length ? `comandos suspeitos em ${n(susSessions.length)} sessão(ões) de login (${cite(susSessions[0].start_event)})` : null].filter(Boolean);
     lines['Causa raiz'] = `Causa raiz não demonstrada: há ${list(what)}, mas nenhuma regra alta da Guarda fechou a cadeia [fonte:atores] [fonte:sessoes_de_login]. Teste: confirmar com o dono da conta; se o acesso não foi dele, a credencial vazou.`;
   } else if (as.verdict === 'tentativa_sem_sucesso') {
     lines['Causa raiz'] = 'Não houve incidente com acesso: o lote mostra tentativas automatizadas contra serviços expostos, todas sem sucesso [fonte:funil]. A causa de fundo é a exposição dos serviços (SSH e site) à internet, o que é normal — o risco está em configurações que facilitem o acesso.';
@@ -446,7 +451,8 @@ export function buildRuleReport(ctx) {
         }
       }
       out.push('- [monitorar] Manter a Guarda ativa sobre os logs do servidor e acompanhar novos acessos dos IPs e contas do caso [fonte:casos].');
-    } else if (invaders.length || susSessions.length) {
+    } else if (invaders.length || susSessions.length || suspects.length) {
+      for (const a of suspects.slice(0, 3)) out.push(`- [conter agora] Confirmar com o dono da conta ${a.ssh.accepted[0]?.user ?? 'usada'} se o login vindo de ${a.ip} foi dele; se não foi, trocar a senha, encerrar as sessões e bloquear o IP (${cite(a.ssh.accepted[0]?.event_id ?? a.evidence[0])}).`);
       for (const s of susSessions.slice(0, 3)) out.push(`- [conter agora] Confirmar com o dono da conta ${s.user} se a sessão vinda de ${s.ip ?? '?'} foi dele; se não foi, travar a conta (\`usermod -L ${s.user}\`) e bloquear o IP (${cite(s.start_event)}).`);
       for (const a of invaders.filter((x) => !susSessions.some((s) => s.ip === x.ip)).slice(0, 3)) out.push(`- [conter agora] Bloquear ${a.ip}${a.private ? ' depois de examinar a máquina (é da rede interna)' : ''}: tentou e obteve acesso (${cite(a.evidence[0])}).`);
       out.push('- [erradicar] Revisar o que essas sessões rodaram (histórico de comandos, arquivos novos em /tmp e no cron) [fonte:sessoes_de_login].');

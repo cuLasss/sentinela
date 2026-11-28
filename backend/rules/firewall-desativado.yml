@@ -5,6 +5,8 @@ description: >
   ufw desligado, regras do iptables apagadas ou fail2ban/auditd parados. Tira a
   proteção do caminho antes do próximo passo.
 level: high
+# numa sessao por chave, de um IP sem nenhum sinal de ataque: rotina de admin
+teto_sessao_por_chave: medium
 stage: evasao
 tags: [attack.defense_evasion, attack.t1562.004]
 detection:

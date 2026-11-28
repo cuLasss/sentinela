@@ -10,6 +10,8 @@ case_title: Porta dos fundos usada
 # prova invasao quando o caso ja tem outra prova (forca bruta que entrou, web shell)
 prova_acesso: com_outro
 level: high
+# numa sessao por chave, de um IP sem nenhum sinal de ataque: rotina de admin
+teto_sessao_por_chave: medium
 stage: persistencia
 tags: [attack.persistence, attack.t1136.001, attack.t1078]
 detection:

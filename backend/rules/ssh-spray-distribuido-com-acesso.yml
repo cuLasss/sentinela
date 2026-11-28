@@ -17,7 +17,7 @@ detection:
     event_type: [auth.ssh.failed, auth.ssh.max_attempts]
   acesso:
     event_type: [auth.ssh.accepted, auth.ssh.root_accepted]
-    auth_method: password
+    auth_method: [password, keyboard-interactive/pam]
 correlation:
   type: distributed_then_access
   rules: [falhas, acesso]
@@ -26,6 +26,8 @@ correlation:
   # IPs diferentes errando senha no servidor, e quantos deles miraram a conta que entrou
   min-distinct: 8
   min-distinct-user: 3
+  # quem entrou tambem tinha errado (o IP novo e outra regra: ssh-spray-distribuido-ip-novo)
+  acesso: errou
 summary: "{distinct} IPs diferentes erraram senha em {host} em pouco tempo ({on_user} deles na conta {user}); {src_ip}, que também tinha errado, entrou como {user} {gap} depois"
 falsepositives:
   - Administrador que errou a senha de uma conta muito visada (root, ubuntu) no meio de um ataque e entrou logo depois — confira se o IP é conhecido

@@ -3,9 +3,10 @@ id: ssh-forca-bruta-com-acesso
 status: stable
 description: >
   O mesmo IP erra a senha várias vezes em poucos minutos e, logo depois,
-  consegue entrar. É o padrão de quem adivinhou a senha (ou usou uma vazada).
+  consegue entrar COM SENHA. É o padrão de quem adivinhou a senha (ou usou uma
+  vazada). Login por chave não conta: senha adivinhada não abre login por chave.
 case_title: Invasão por força bruta SSH
-# errou varias vezes e entrou: o login aceito prova o acesso do invasor
+# errou varias vezes e entrou por senha: o login aceito prova o acesso do invasor
 prova_acesso: sempre
 level: critical
 stage: acesso_inicial
@@ -14,7 +15,13 @@ detection:
   falhas:
     event_type: [auth.ssh.failed, auth.ssh.max_attempts]
   acesso:
-    event_type: [auth.ssh.accepted, auth.ssh.root_accepted]
+    # senha adivinhada abre login por senha (o PAM do sshd registra como
+    # keyboard-interactive/pam), nunca por chave
+    - event_type: [auth.ssh.accepted, auth.ssh.root_accepted]
+      auth_method: [password, keyboard-interactive/pam]
+    # metodo que o log nao registrou: nao da para descartar a senha
+    - event_type: [auth.ssh.accepted, auth.ssh.root_accepted]
+      auth_method|exists: false
 correlation:
   type: temporal_ordered
   rules: [falhas, acesso]
@@ -22,7 +29,7 @@ correlation:
   timespan: 15m
   min-count:
     falhas: 8
-summary: "{a_count} falhas de senha vindas de {src_ip} e, {gap} depois da última, login aceito como {user} em {host}"
+summary: "{a_count} falhas de senha vindas de {src_ip} e, {gap} depois da última, login por senha aceito como {user} em {host}"
 falsepositives:
   - Administrador que esqueceu a senha e acertou depois de várias tentativas (confira se o IP é conhecido e se o login veio da rede interna)
 response:

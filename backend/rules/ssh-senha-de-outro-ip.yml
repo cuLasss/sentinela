@@ -1,0 +1,35 @@
+title: Senha da conta atacada usada a partir de outro IP
+id: ssh-senha-de-outro-ip
+status: stable
+description: >
+  Um IP martelou a senha de uma conta e, horas depois, essa conta recebeu login
+  por senha de OUTRO IP, que não tinha errado nenhuma. É a senha descoberta por
+  um robô e usada de outra máquina, ou o dono entrando de casa depois do
+  ataque. Sem outro sinal, é suspeita: confira com o dono da conta.
+case_title: Senha usada de outro IP depois de força bruta
+prova_acesso: suspeita
+level: high
+stage: acesso_inicial
+tags: [attack.credential_access, attack.t1110.001, attack.initial_access, attack.t1078]
+detection:
+  falhas:
+    event_type: [auth.ssh.failed, auth.ssh.max_attempts]
+  acesso:
+    event_type: [auth.ssh.accepted, auth.ssh.root_accepted]
+    auth_method: [password, keyboard-interactive/pam]
+correlation:
+  type: distributed_then_access
+  rules: [falhas, acesso]
+  group-by: [host]
+  timespan: 6h
+  min-distinct: 1
+  min-distinct-user: 1
+  # um IP so com 8 ou mais senhas erradas NESSA conta: forca bruta, nao ruido
+  min-fails-one-ip: 8
+  acesso: novo
+summary: "{top_ip} errou a senha de {user} {top} vezes em {host}; {gap} depois da última falha na conta, {src_ip}, que não tinha errado nenhuma, entrou como {user} por senha"
+falsepositives:
+  - O dono da conta entrando por senha de outro lugar depois de um ataque à mesma conta (confira se o IP é conhecido)
+response:
+  - Confirmar com o dono da conta se o login foi dele; se não foi, encerrar as sessões e trocar a senha
+  - Bloquear os dois IPs e desativar login por senha no SSH (PasswordAuthentication no)

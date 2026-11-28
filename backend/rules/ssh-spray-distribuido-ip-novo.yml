@@ -1,0 +1,35 @@
+title: Força bruta distribuída e login de um IP que não tinha errado
+id: ssh-spray-distribuido-ip-novo
+status: stable
+description: >
+  Muitos IPs diferentes erram senha no mesmo servidor em pouco tempo, mirando
+  as mesmas contas, e logo depois uma dessas contas recebe login por senha de
+  um IP que não tinha errado nenhuma. É como uma rede de robôs trabalha: uns
+  adivinham, outra máquina usa a senha. Também pode ser o dono entrando no meio
+  do ataque: por isso é suspeita, não invasão comprovada.
+case_title: Login de IP novo durante força bruta distribuída
+prova_acesso: suspeita
+level: high
+stage: acesso_inicial
+tags: [attack.credential_access, attack.t1110.003, attack.initial_access, attack.t1078]
+detection:
+  falhas:
+    event_type: [auth.ssh.failed, auth.ssh.max_attempts]
+  acesso:
+    event_type: [auth.ssh.accepted, auth.ssh.root_accepted]
+    auth_method: [password, keyboard-interactive/pam]
+correlation:
+  type: distributed_then_access
+  rules: [falhas, acesso]
+  group-by: [host]
+  timespan: 30m
+  min-distinct: 8
+  min-distinct-user: 3
+  # quem entrou NAO errou nenhuma (se errou, e ssh-spray-distribuido-com-acesso)
+  acesso: novo
+summary: "{distinct} IPs diferentes erraram senha em {host} em pouco tempo ({on_user} deles na conta {user}); {gap} depois, {src_ip}, que não tinha errado nenhuma, entrou como {user}"
+falsepositives:
+  - O dono de uma conta muito visada (root, ubuntu) entrando por senha no meio do ruído da internet: confira se o IP é conhecido
+response:
+  - Confirmar com o dono da conta se o login foi dele; se não foi, encerrar as sessões e trocar a senha
+  - Desativar login por senha no SSH (PasswordAuthentication no)

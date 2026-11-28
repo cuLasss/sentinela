@@ -1,0 +1,40 @@
+title: Login por senha logo depois de senhas erradas
+id: ssh-acesso-depois-de-erros
+status: stable
+description: >
+  O mesmo IP errou a senha algumas vezes (de 3 a 7) e, logo em seguida, entrou
+  com senha. Quase sempre é o dono da conta digitando errado; às vezes é uma
+  senha fraca adivinhada em poucas tentativas. Fica na fila de triagem para
+  alguém confirmar com o dono da conta.
+# o IP do login vira "suspeito" (entrou depois de errar), sem confirmar invasao
+prova_acesso: suspeita
+level: medium
+stage: acesso_inicial
+tags: [attack.credential_access, attack.t1110.001, attack.initial_access, attack.t1078]
+detection:
+  falhas:
+    event_type: [auth.ssh.failed, auth.ssh.max_attempts]
+  acesso:
+    # senha adivinhada abre login por senha (o PAM do sshd registra como
+    # keyboard-interactive/pam), nunca por chave
+    - event_type: [auth.ssh.accepted, auth.ssh.root_accepted]
+      auth_method: [password, keyboard-interactive/pam]
+    # metodo que o log nao registrou: nao da para descartar a senha
+    - event_type: [auth.ssh.accepted, auth.ssh.root_accepted]
+      auth_method|exists: false
+correlation:
+  type: temporal_ordered
+  rules: [falhas, acesso]
+  group-by: [src_ip]
+  timespan: 30m
+  min-count:
+    falhas: 3
+  # 8 ou mais em 15 min e a forca bruta com acesso (ssh-forca-bruta-com-acesso)
+  max-count:
+    falhas: 7
+summary: "{a_count} senhas erradas vindas de {src_ip} e, {gap} depois da última, login por senha como {user} em {host}"
+falsepositives:
+  - O dono da conta errando a própria senha antes de acertar (o caso mais comum)
+response:
+  - Confirmar com o dono da conta se o login foi dele
+  - Preferir login por chave (PasswordAuthentication no)

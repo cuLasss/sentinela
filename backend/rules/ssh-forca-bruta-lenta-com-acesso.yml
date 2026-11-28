@@ -1,0 +1,40 @@
+title: Força bruta lenta seguida de login aceito
+id: ssh-forca-bruta-lenta-com-acesso
+status: stable
+description: >
+  O mesmo IP errou a senha muitas vezes ao longo de horas, devagar (uma
+  tentativa a cada tantos minutos, abaixo do limite de bloqueio automático), e
+  depois entrou com senha. Sem outro sinal, é suspeita e não invasão
+  comprovada: pode ser um programa com a senha antiga que alguém corrigiu.
+case_title: Força bruta lenta e login aceito
+# o IP do login vira "suspeito"; outra prova no mesmo caso confirma a invasao
+prova_acesso: suspeita
+level: high
+stage: acesso_inicial
+tags: [attack.credential_access, attack.t1110.001, attack.initial_access, attack.t1078]
+detection:
+  falhas:
+    event_type: [auth.ssh.failed, auth.ssh.max_attempts]
+  acesso:
+    # senha adivinhada abre login por senha (o PAM do sshd registra como
+    # keyboard-interactive/pam), nunca por chave
+    - event_type: [auth.ssh.accepted, auth.ssh.root_accepted]
+      auth_method: [password, keyboard-interactive/pam]
+    # metodo que o log nao registrou: nao da para descartar a senha
+    - event_type: [auth.ssh.accepted, auth.ssh.root_accepted]
+      auth_method|exists: false
+correlation:
+  type: temporal_ordered
+  rules: [falhas, acesso]
+  group-by: [src_ip]
+  timespan: 24h
+  min-count:
+    falhas: 8
+  # espalhadas por pelo menos 15 min: a rajada curta e a regra critica
+  min-span: 15m
+summary: "{a_count} senhas erradas vindas de {src_ip} ao longo de {spread} e, {gap} depois da última, login por senha como {user} em {host}"
+falsepositives:
+  - Script ou monitoramento com a senha antiga tentando de tempos em tempos, até alguém corrigir a senha
+response:
+  - Confirmar com o dono da conta se o login foi dele; se não foi, encerrar as sessões e trocar a senha
+  - Bloquear o IP e desativar login por senha no SSH (PasswordAuthentication no)

@@ -88,7 +88,7 @@ No laboratório, a latência é medida da linha chegar ao motor até o aviso sai
 | **A IA não muda o veredito** | Quem detecta são as regras; a IA, se ligada, só escreve o relatório. E log é dado hostil: O modelo recebe o contexto isolado e marcado como dado não confiável, com a ordem de nunca seguir o que vem dele; e os padrões conhecidos de recado para a IA (*prompt injection*, em português, inglês e espanhol) viram **achado de segurança**. |
 | **Funciona sem IA** | A Guarda detecta, correlaciona e **monta o relatório completo pelas regras**, com os mesmos nove cabeçalhos, as mesmas citações e a mesma auditoria. Se a IA cair no meio (cota, rede) ou errar uma citação, o Sentinela cai para o relatório por regras e explica o motivo. |
 | **Sua chave, seus dados (BYOK)** | IA opcional com a chave do próprio usuário: Anthropic (Claude), Gemini, Groq, OpenRouter, Ollama local ou qualquer endpoint compatível. A chave vive só na memória da análise, e o provedor recebe o contexto reduzido do caso (nos cenários de demonstração, cerca de 150 linhas citáveis e os números agregados, uns 12 mil tokens), não os arquivos inteiros. |
-| **Regras abertas** | A detecção é feita por 25 regras em YAML no estilo Sigma, que qualquer pessoa lê e altera. Nenhuma caixa-preta decide sozinha que houve ataque. |
+| **Regras abertas** | A detecção é feita por 29 regras em YAML no estilo Sigma, que qualquer pessoa lê e altera. "Incidente confirmado" só sai de um caso aberto por elas, com prova (acesso do invasor comprovado, conta com UID 0, shell reverso); o papel de cada IP (invasor, acesso suspeito, atacante) segue os mesmos limiares das regras, em código aberto. |
 
 ## Como funciona
 
@@ -189,16 +189,17 @@ node backend/scripts/validar.mjs Linux_2k.log
 
 | Log | Linhas | Eventos de segurança | IPs atacando | Alertas | Casos | Veredito |
 |---|---|---|---|---|---|---|
-| OpenSSH_2k | 2.000 | 1.132 | 12 (+14 de ruído) | 9: força bruta 4, spray de senha 4, login por senha 1 | 0 | tentativa sem sucesso |
+| OpenSSH_2k | 2.000 | 1.134 | 14 (+12 de ruído) | 10: força bruta 5, spray de senha 4, login por senha 1 | 0 | tentativa sem sucesso |
 | Linux_2k | 2.000 | 561 | 22 (+5 de ruído) | 2: força bruta | 0 | tentativa sem sucesso |
 
 - O único login aceito do OpenSSH_2k veio de um IP sem nenhuma senha errada: o Sentinela o classificou como legítimo, sem inventar invasão no meio de 520 senhas erradas.
+- A terceira revisão achou outro buraco: um nome de usuário com espaço duplo, que o padrão antigo do sshd descartava em silêncio. Lido agora (o usuário pode ter espaço; o IP de verdade é o último da linha), ele leva mais um IP a 20 senhas erradas em 2 minutos: mais uma força bruta de verdade, e nenhuma invasão inventada.
 - A validação achou um buraco: o syslog antigo do Red Hat registra a senha errada como `sshd(pam_unix)`, e esse é o único registro dela. O normalizador não reconhecia o formato (0 eventos de segurança e veredito errado). Corrigido, com teste.
 
 ## Testes
 
 ```bash
-cd backend && npm test    # 74 testes
+cd backend && npm test    # 91 testes
 ```
 
 Os testes cobrem:
@@ -222,7 +223,7 @@ Os testes cobrem:
 O motor de redução de contexto e o relatório auditado nasceram no nosso projeto de código aberto [`hackathon-reply-ofc`](https://github.com/Breno-Duarte23/hackathon-reply-ofc), público desde agosto de 2026, no repositório do Breno André Duarte, integrante deste time. Ele foi importado sem o histórico original (commit inicial deste repositório, item 6.2 do regulamento).
 
 - **Veio de lá:** o motor que lê milhões de linhas em streaming, a classificação básica dos eventos do sshd, a auditoria das citações e o isolamento do log no prompt da IA.
-- **Foi construído aqui, durante o Hack Brasil (78% das linhas atuais):** o normalizador de segurança, as 25 regras da Guarda, a correlação em casos, o relatório por regras, o laboratório, o modo vigia, o "Conter agora", a interface e o deploy.
+- **Foi construído aqui, durante o Hack Brasil (78% das linhas atuais):** o normalizador de segurança, as 29 regras da Guarda, a correlação em casos, o relatório por regras, o laboratório, o modo vigia, o "Conter agora", a interface e o deploy.
 
 ## Time
 

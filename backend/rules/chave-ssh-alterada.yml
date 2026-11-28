@@ -5,6 +5,8 @@ description: >
   Alteração em authorized_keys: quem coloca a própria chave ali volta quando
   quiser, sem precisar de senha.
 level: high
+# numa sessao por chave, de um IP sem nenhum sinal de ataque: rotina de admin
+teto_sessao_por_chave: medium
 stage: persistencia
 tags: [attack.persistence, attack.t1098.004]
 detection:

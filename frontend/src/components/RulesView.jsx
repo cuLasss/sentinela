@@ -64,7 +64,7 @@ export default function RulesView({ alertsByRule }) {
       <div className="notice" style={{ '--c': 'var(--brand)', '--cs': 'var(--brand-soft)' }}>
         <Icon name="book" />
         <span>
-          <b>A Guarda é aberta.</b> Cada detecção é uma regra em YAML, no estilo Sigma, que você pode ler, mudar ou ampliar — nenhuma caixa-preta decide sozinha que houve um ataque. {rules.length} regras ativas.
+          <b>A Guarda é aberta.</b> Cada detecção é uma regra em YAML, no estilo Sigma, que você pode ler, mudar ou ampliar. "Incidente confirmado" só sai de um caso aberto por elas, com prova. {rules.length} regras ativas.
         </span>
       </div>
       <section className="card" aria-label="Regras da Guarda">

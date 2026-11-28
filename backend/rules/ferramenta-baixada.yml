@@ -7,6 +7,8 @@ description: >
   executável. É assim que o invasor traz as próprias ferramentas (minerador,
   backdoor, scanner) para dentro do servidor.
 level: high
+# numa sessao por chave, de um IP sem nenhum sinal de ataque: rotina de admin
+teto_sessao_por_chave: medium
 stage: execucao
 tags: [attack.command_and_control, attack.t1105, attack.defense_evasion, attack.t1222.002]
 detection:

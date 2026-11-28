@@ -108,7 +108,7 @@ export default function Playground({ onOpen, notify }) {
   const o = res?.o;
   const verdict = o ? (o.assessment.unrecognized ? { label: 'Formato não reconhecido' } : VERDICT[o.assessment.verdict]) : null;
   const fileLines = (ids) => uniq((ids ?? []).map((id) => o.events[id]?.raw_ref).filter((r) => r?.file === 'colado.log').map((r) => r.line_no)).sort((x, y) => x - y);
-  const attackers = o ? (o.actors ?? []).filter((x) => ['invasor', 'atacante', 'ruido'].includes(x.role)).slice(0, 3) : [];
+  const attackers = o ? (o.actors ?? []).filter((x) => ['invasor', 'suspeito', 'atacante', 'ruido'].includes(x.role)).slice(0, 3) : [];
 
   return (
     <div className="pg">
@@ -172,7 +172,7 @@ export default function Playground({ onOpen, notify }) {
         {state === 'running' && (
           <div className="pg-empty">
             <Spinner label="Analisando" />
-            <p>Lendo as linhas, aplicando 25 regras, ligando as evidências…</p>
+            <p>Lendo as linhas, aplicando 29 regras, ligando as evidências…</p>
           </div>
         )}
         {state === 'error' && (
@@ -240,7 +240,8 @@ export default function Playground({ onOpen, notify }) {
                   {attackers.map((x) => (
                     <li key={x.ip}>
                       <span className="mono">{x.ip}</span> {n(x.ssh?.failed ?? 0)} senha{x.ssh?.failed === 1 ? '' : 's'} errada{x.ssh?.failed === 1 ? '' : 's'}
-                      {x.ssh?.users_tried ? `, ${n(x.ssh.users_tried)} conta${x.ssh.users_tried === 1 ? '' : 's'} tentada${x.ssh.users_tried === 1 ? '' : 's'}` : ''}, nenhum acesso
+                      {x.ssh?.users_tried ? `, ${n(x.ssh.users_tried)} conta${x.ssh.users_tried === 1 ? '' : 's'} tentada${x.ssh.users_tried === 1 ? '' : 's'}` : ''}
+                      {['invasor', 'suspeito'].includes(x.role) ? ', e depois entrou' : ', nenhum acesso'}
                     </li>
                   ))}
                 </ul>

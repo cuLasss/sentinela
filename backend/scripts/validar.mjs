@@ -39,7 +39,9 @@ for (const al of o.alerts) byRule.set(al.rule_id, (byRule.get(al.rule_id) ?? 0) 
 console.log(`arquivos: ${files.map((x) => basename(x)).join(', ')}`);
 console.log(`linhas: ${nf.format(f.lines)} · registros com data: ${nf.format(f.records)} · em ${nf.format(Date.now() - t0)} ms`);
 console.log(`eventos de seguranca: ${nf.format(f.security_events)}`);
-console.log(`IPs vistos: ${nf.format(f.actors_total)} (atacante ${nf.format(roles.atacante ?? 0)} · ruido ${nf.format(roles.ruido ?? 0)} · invasor ${nf.format(roles.invasor ?? 0)} · legitimo ${nf.format(roles.legitimo ?? 0)})`);
+// "suspeito" (entrou depois de errar, sem prova) so aparece quando existe: a linha
+// publicada no README continua com o mesmo formato
+console.log(`IPs vistos: ${nf.format(f.actors_total)} (atacante ${nf.format(roles.atacante ?? 0)} · ruido ${nf.format(roles.ruido ?? 0)} · invasor ${nf.format(roles.invasor ?? 0)}${roles.suspeito ? ` · suspeito ${nf.format(roles.suspeito)}` : ''} · legitimo ${nf.format(roles.legitimo ?? 0)})`);
 console.log(`alertas: ${nf.format(o.alerts.length)}${byRule.size ? ` (${[...byRule].map(([k, v]) => `${k} ${v}`).join(', ')})` : ''}`);
 console.log(`casos: ${o.cases.length}${o.cases.length ? ` (${o.cases.map((c) => `${c.title.replace(/\s·.*$/, '')} [${c.severity}]`).join('; ')})` : ''}`);
 console.log(`veredito: ${o.assessment.verdict} / ${o.assessment.severity}`);

@@ -382,6 +382,7 @@ export async function* mergeBatches(sources, size = 4096) {
 
 const sourceKind = (k, format) => {
   if (format === 'csv') return 'csv';
+  if (format === 'journald') return 'journald';
   if (!k) return 'texto';
   const total = k.syslog + k.web + k.outro || 1;
   if (k.web / total > 0.5) return 'access log';

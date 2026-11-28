@@ -26,6 +26,14 @@ export function sugerirPerguntas(ctx, { max = 6 } = {}) {
       texto: `O IP ${invasor.ip} fez ${n(invasor.ssh.failed)} tentativas e entrou${acc ? ` como "${acc.user}" às ${hms(acc.ts)}` : ''}. Como ele conseguiu — senha fraca, senha vazada ou outra coisa? Cite as linhas.`,
     });
   }
+  const suspeito = !invasor ? ctx.actors?.find((a) => a.role === 'suspeito') : null;
+  if (suspeito) {
+    const acc = suspeito.ssh.accepted[0];
+    out.push({
+      etiqueta: 'acesso suspeito',
+      texto: `O IP ${suspeito.ip} entrou${acc ? ` como "${acc.user}" às ${hms(acc.ts)}` : ''} depois de ${n(suspeito.ssh.failed)} senha(s) errada(s). Isso parece o dono da conta errando a senha ou alguém que adivinhou? O que confirmaria cada hipótese?`,
+    });
+  }
   if (sessao) {
     out.push({
       etiqueta: 'pós-invasão',

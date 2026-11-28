@@ -320,16 +320,24 @@ export default function CaseView({ overview: ov, onEvidence, onTab }) {
   const b = ov.bursts?.[0];
   const firstErr = b?.kept?.find((id) => ov.events[id]?.level === 'err') ?? b?.kept?.[0];
   const atk = ov.funnel.actors_by_role?.atacante ?? 0;
+  const sus = ov.funnel.actors_by_role?.suspeito ?? 0;
+  const queued = ov.alerts.length;
+  // sem caso nao quer dizer "tudo certo": o que ficou na triagem aparece aqui
+  const emptyWhy = sus
+    ? `${n(sus)} IP(s) entraram depois de errar a senha, sem prova de invasão: pode ser o próprio dono da conta. Confirme com quem usa a conta; os alertas estão na fila de triagem.`
+    : atk
+      ? `${n(atk)} IP(s) atacaram de forma sistemática, mas nenhum obteve acesso — os alertas estão na fila de triagem.`
+      : queued
+        ? `${n(queued)} alerta${queued === 1 ? '' : 's'} ficou na fila de triagem, sem formar caso (por exemplo, comando de administrador numa sessão por chave). Vale conferir.`
+        : 'A Guarda não encontrou ataque com acesso, comando suspeito ou adulteração neste lote.';
   return (
     <div className="stack">
       {ov.cases.length ? (
         ov.cases.map((c) => <CaseCard key={c.id} c={c} ov={ov} onEvidence={onEvidence} />)
       ) : (
         <div className="card">
-          <Empty icon="shieldCheck" title="Nenhum caso aberto">
-            {atk
-              ? `${n(atk)} IP(s) atacaram de forma sistemática, mas nenhum obteve acesso — os alertas estão na fila de triagem.`
-              : 'A Guarda não encontrou ataque com acesso, comando suspeito ou adulteração neste lote.'}
+          <Empty icon={sus || queued ? 'info' : 'shieldCheck'} title="Nenhum caso aberto">
+            {emptyWhy}
             <div className="row" style={{ justifyContent: 'center', marginTop: 12 }}>
               <button type="button" className="btn" onClick={() => onTab('alertas')}>
                 Ver alertas

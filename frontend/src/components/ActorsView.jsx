@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { n, when, hms, ROLE, ROLE_HELP, UA } from '../lib/format.js';
 import { EvList, Icon, Role } from './ui.jsx';
 
-const ORDER = ['invasor', 'atacante', 'legitimo', 'crawler', 'ruido', 'normal'];
+const ORDER = ['invasor', 'suspeito', 'atacante', 'legitimo', 'crawler', 'ruido', 'normal'];
 
 function summary(a) {
   const parts = [];
