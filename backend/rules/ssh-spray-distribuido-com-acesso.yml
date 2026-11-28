@@ -1,0 +1,34 @@
+title: Senha acertada no meio de força bruta distribuída
+id: ssh-spray-distribuido-com-acesso
+status: stable
+description: >
+  Muitos IPs diferentes erram senha no mesmo servidor em pouco tempo, cada um
+  poucas vezes para não chamar atenção, mirando as mesmas contas — e um desses
+  IPs entra numa delas. Nenhum IP sozinho parece insistente; o conjunto é o
+  ataque. O administrador que só errou a própria senha no meio do ruído da
+  internet não casa: a conta dele não era alvo de vários IPs.
+case_title: Invasão por força bruta distribuída (SSH)
+prova_acesso: sempre
+level: critical
+stage: acesso_inicial
+tags: [attack.credential_access, attack.t1110.003, attack.initial_access, attack.t1078]
+detection:
+  falhas:
+    event_type: [auth.ssh.failed, auth.ssh.max_attempts]
+  acesso:
+    event_type: [auth.ssh.accepted, auth.ssh.root_accepted]
+    auth_method: password
+correlation:
+  type: distributed_then_access
+  rules: [falhas, acesso]
+  group-by: [host]
+  timespan: 30m
+  # IPs diferentes errando senha no servidor, e quantos deles miraram a conta que entrou
+  min-distinct: 8
+  min-distinct-user: 3
+summary: "{distinct} IPs diferentes erraram senha em {host} em pouco tempo ({on_user} deles na conta {user}); {src_ip}, que também tinha errado, entrou como {user} {gap} depois"
+falsepositives:
+  - Administrador que errou a senha de uma conta muito visada (root, ubuntu) no meio de um ataque e entrou logo depois — confira se o IP é conhecido
+response:
+  - Bloquear o IP que entrou e encerrar as sessões da conta
+  - Trocar a senha da conta e desativar login por senha no SSH (PasswordAuthentication no)

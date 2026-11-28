@@ -12,6 +12,10 @@ detection:
     event_type: web.attack
     http.status|gte: 200
     http.status|lt: 300
+  # ataque so no cabecalho (Log4Shell no User-Agent): o 200 e da pagina, nao do ataque
+  so_cabecalho:
+    attack_where: cabecalho
+  condition: sucesso and not so_cabecalho
 group-by: [src_ip]
 summary: "requisição de ataque de {src_ip} respondida com {status}: {path}"
 falsepositives:

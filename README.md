@@ -5,7 +5,7 @@
 <h3 align="center">O analista de segurança de quem não tem equipe de segurança.</h3>
 
 <p align="center">
-  Detecta invasões nos logs do servidor e prova cada conclusão com a linha original.<br/>
+  Detecta invasões nos logs do servidor e aponta a linha original de cada conclusão.<br/>
   <b>Demonstração:</b> <a href="https://sentinela.cul4s.com">sentinela.cul4s.com</a> · Hack Brasil 2026 · Trilha 06 — Cibersegurança
 </p>
 
@@ -51,7 +51,7 @@ O relatório recomenda tirar o script do ar, cortar a saída para o servidor ext
 
 ## Ao vivo: de olho no servidor, com aviso no celular
 
-O Sentinela não serve só para depois do estrago. Instalado no servidor, ele segue o `auth.log`, o `syslog` e o access log do nginx/apache (ou o journald, onde não há `auth.log`) em tempo real. Cada linha passa pela mesma Guarda, e ele **avisa no celular quando a história muda**: caso aberto, invasão comprovada, ataque avançando de fase, dados saindo. É um aviso por história, não por linha: no cenário do portal são 221 alertas e 9 avisos. Basta um comando, ele só lê os logs e não abre nenhuma porta.
+O Sentinela não serve só para depois do estrago. Instalado no servidor, ele segue o `auth.log`, o `syslog` e o access log do nginx/apache (ou o journald, onde não há `auth.log`) em tempo real. Cada linha passa pela mesma Guarda, e ele **avisa no celular quando a história muda**: caso aberto, invasão comprovada, ataque avançando de fase, dados saindo. É um aviso por história, não por linha: no cenário do portal são 221 alertas e 9 avisos. Basta um comando: ele só lê os logs, não abre porta para a internet (escuta só em 127.0.0.1) e a tela e a API pedem a chave de acesso que o instalador gera, porque quem já está dentro da máquina, como um `www-data` invadido, também é "local".
 
 Cada aviso diz em português o que aconteceu, o que fazer agora e qual linha prova:
 
@@ -85,10 +85,10 @@ A latência é medida da linha ao aviso e fica em dezenas de milissegundos. Um d
 |---|---|
 | **Prova, não opinião** | Toda afirmação cita um `ev_00000` que abre a linha original do arquivo, com as linhas vizinhas. Uma **auditoria automática** rejeita relatório com citação inexistente, seção faltando ou hipótese omitida. |
 | **Três hipóteses, sempre** | Cada diagnóstico examina **causa/falha** (ex.: login por senha exposto), **ação de invasor** (cadeia MITRE ATT&CK) e **operacional/benigno** (deploy, robô de busca, ruído), cada uma com evidência a favor, evidência contra e o teste que a confirmaria. Isso evita apontar ataque avançado onde há um crawler. |
-| **Não se deixa enganar** | Log é dado hostil. Texto escrito para manipular uma IA (*prompt injection*) é detectado por regra e vira **achado de segurança**, nunca instrução. O modelo recebe o contexto isolado como dado não confiável. |
+| **Não se deixa enganar** | Log é dado hostil. O modelo recebe o contexto isolado e marcado como dado não confiável, com a ordem de nunca seguir o que vem dele; e os padrões conhecidos de recado para a IA (*prompt injection*, em português, inglês e espanhol) viram **achado de segurança**. |
 | **Funciona sem IA** | A Guarda detecta, correlaciona e **monta o relatório completo pelas regras**, com os mesmos nove cabeçalhos, as mesmas citações e a mesma auditoria. Se a IA cair no meio (cota, rede) ou errar uma citação, o Sentinela cai para o relatório por regras e explica o motivo. |
 | **Sua chave, seus dados (BYOK)** | IA opcional com a chave do próprio usuário: Anthropic (Claude), Gemini, Groq, OpenRouter, Ollama local ou qualquer endpoint compatível. A chave vive só na memória da análise, e o provedor recebe algumas dezenas de linhas citáveis, não os arquivos inteiros. |
-| **Regras abertas** | A detecção é feita por 24 regras em YAML no estilo Sigma, que qualquer pessoa lê e altera. Nenhuma caixa-preta decide sozinha que houve ataque. |
+| **Regras abertas** | A detecção é feita por 25 regras em YAML no estilo Sigma, que qualquer pessoa lê e altera. Nenhuma caixa-preta decide sozinha que houve ataque. |
 
 ## Como funciona
 
@@ -120,7 +120,7 @@ flowchart LR
 | Motor | [`pipeline/engine.js`](backend/src/pipeline/engine.js) | Um motor só para o upload, o laboratório e o vigia: alimentado evento a evento, com "fotos" do resultado que não destroem o estado. |
 | Ao vivo | [`live/`](backend/src/live) | Laboratório (relógio acelerado com câmera lenta automática), modo vigia (seguidor de logs com rotação e journald) e aviso por história. |
 
-**Escala:** 1.019.026 linhas (180 MB) são analisadas em cerca de 25 segundos num notebook, com pico de ~550 MB de memória. A versão rápida do cenário (53 mil linhas) leva ~2 segundos.
+**Escala:** 1.019.026 linhas (230 MB) são analisadas em cerca de 16 segundos (medido na VM ARM da demonstração: 65 mil linhas por segundo), com pico de ~550 MB de memória. A versão rápida do cenário (53 mil linhas) leva ~2 segundos.
 
 ## Rodar localmente
 
@@ -174,7 +174,8 @@ Basta salvar o arquivo em `backend/rules/`. Uma regra inválida derruba a análi
 - **Demonstração pública endurecida**: sem coleta SSH nem leitura de pasta do servidor, upload limitado, limite de requisições e de análises por visitante, análises expirando em 30 minutos sem uso, proteção contra zip-bomba e travessia de caminho.
 - **Nada guardado**: sem conta, cookie ou analytics; o arquivo enviado fica na pasta temporária privada do serviço e sai com a análise; a chave de IA só na memória; o link de resultado carrega o resultado assinado, sem banco.
 - **Web**: Content-Security-Policy estrita, HSTS, sem CORS (front na mesma origem), sem script inline, sem fonte ou CDN de terceiros.
-- **Servidor**: escuta só no loopback, com usuário sem privilégio em sandbox do systemd (sistema de arquivos somente leitura para o processo, inclusive o próprio código) e exposição por túnel da Cloudflare, sem nenhuma porta aberta.
+- **Servidor**: escuta só no loopback, com usuário sem privilégio em sandbox do systemd (sistema de arquivos somente leitura para o processo, inclusive o próprio código) e exposição por túnel da Cloudflare, sem nenhuma porta aberta para a internet.
+- **Instalado, com chave**: no modo vigia, a tela e a API pedem a chave de acesso (`SENTINELA_CHAVE`, gerada pelo instalador; cookie HttpOnly e SameSite=Strict). Um usuário da própria máquina, como o `www-data` de um site invadido, não lê o `auth.log` pelo Sentinela nem descobre se foi detectado.
 - **Achou uma falha?** [`SECURITY.md`](SECURITY.md) e `/.well-known/security.txt`: reporte em particular pelo GitHub.
 
 ## Validação com log de fora
@@ -197,7 +198,7 @@ node backend/scripts/validar.mjs Linux_2k.log
 ## Testes
 
 ```bash
-cd backend && npm test    # 66 testes
+cd backend && npm test    # 74 testes
 ```
 
 Os testes cobrem:
@@ -210,6 +211,8 @@ Os testes cobrem:
 - o link de resultado (abre o que foi assinado, recusa qualquer letra trocada) e o resumo da semana (tentativas sem contar duas vezes, IPs, contas, caminhos, próximo envio);
 - "testar a auditoria": o relatório verdadeiro passa e a cópia com uma citação inventada é rejeitada;
 - o syslog antigo do Red Hat (`sshd(pam_unix)`), achado pela validação com log de fora;
+- logs escritos à mão fora do roteiro, cada um com o caso negativo ao lado: falha repetida do rsyslog ("message repeated 5 times" conta 5), login por chave seguido de pós-exploração (o IP vira invasor; o admin fazendo `apt upgrade` não), força bruta distribuída por 24 IPs com acerto (e o admin que errou a própria senha no meio do ruído, não), Log4Shell no caminho e no User-Agent (sem chamar de "sucesso" o 200 da página) e recado para a IA em português, inglês e espanhol;
+- a chave de acesso do modo instalado;
 - robustez da demonstração pública: upload cortado no meio não derruba o servidor, zip que mente o tamanho não passa do teto de extração e linha de log feita para travar as expressões regulares é lida em milissegundos;
 - o modo degradado com um provedor de IA fora do ar;
 - uma guarda que falha se vocabulário de outro domínio ou identificador de terceiros voltar ao código.

@@ -10,7 +10,7 @@ import { useReducedMotion, useScrollProgress } from './hooks.js';
 const STAGES = [
   { value: 1_019_026, unit: 'linhas de log', title: 'Três dias de um servidor comum.', text: 'Cliente comprando, robô do Google, cron rodando, gente errando senha. Ninguém lê isso. É aí que o ataque se esconde.' },
   { value: 62_239, unit: 'eventos de segurança', title: 'O que tem cheiro de segurança.', text: 'Senha errada, usuário que não existe, robô procurando /.env, comando com sudo. O resto é tráfego normal e sai da frente.' },
-  { value: 591, unit: 'alertas da Guarda', title: 'As regras levantam a mão.', text: '24 regras abertas, em YAML, que você lê e edita. Força bruta, conta com UID 0, web shell, apagar rastro.' },
+  { value: 591, unit: 'alertas da Guarda', title: 'As regras levantam a mão.', text: '25 regras abertas, em YAML, que você lê e edita. Força bruta, conta com UID 0, web shell, apagar rastro.' },
   { value: 1, unit: 'caso, com prova', title: 'E ligam tudo numa história só.', text: '27 senhas erradas do mesmo IP, login aceito como deploy, uma conta root disfarçada e o IP apagado do auth.log. Um caso, com cada linha citada.' },
 ];
 

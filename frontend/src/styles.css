@@ -2181,3 +2181,9 @@ textarea.input {
     padding-inline: 14px;
   }
 }
+
+/* Sentinela instalado: a tela de entrar com a chave de acesso */
+.enter {
+  max-width: 520px;
+  margin: 8vh auto 0;
+}

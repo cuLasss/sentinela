@@ -131,7 +131,7 @@ function Hero({ onLive }) {
         <h1 id="ld-title" className="ld-h1">
           <span className="sr-only">Sentinela: </span>O analista de segurança de quem não tem equipe de segurança.
         </h1>
-        <p className="ld-sub">Lê os logs do servidor enquanto eles são escritos, avisa no celular quando alguém entra e prova cada conclusão com a linha original. Com ou sem IA.</p>
+        <p className="ld-sub">Lê os logs do servidor enquanto eles são escritos, avisa no celular quando alguém entra e aponta a linha original de cada conclusão. Com ou sem IA.</p>
         <div className="ld-cta">
           <button type="button" className="btn btn-primary btn-lg" onClick={() => scrollToId('testar')}>
             <Icon name="play" /> Testar agora, aqui
@@ -149,7 +149,7 @@ function Hero({ onLive }) {
             código aberto (MIT)
           </a>
           <span aria-hidden="true">·</span>
-          <span>66 testes automatizados</span>
+          <span>74 testes automatizados</span>
         </p>
       </div>
       <button type="button" className="ld-down" onClick={() => scrollToId('testar')} aria-label="Ir para o teste">
@@ -171,7 +171,7 @@ function TryIt({ onOpen, notify }) {
         <h2 id="testar-t" className="ld-h2 ld-h2-wide">
           Cole um log e veja o Sentinela trabalhar.
         </h2>
-        <p className="ld-p">Sem cadastro e sem instalar. As linhas vão para o motor de verdade, o mesmo da instalação e do laboratório, e voltam com o veredito e a linha que prova cada conclusão. Edite os exemplos ou cole o seu.</p>
+        <p className="ld-p">Sem cadastro e sem instalar. As linhas vão para o motor de verdade, o mesmo da instalação e do laboratório, e voltam com o veredito e a linha de log por trás de cada conclusão. Edite os exemplos ou cole o seu.</p>
         <Playground onOpen={onOpen} notify={notify} />
       </div>
     </section>
@@ -216,7 +216,7 @@ function LiveSection({ onLive }) {
           <h2 id="aovivo-t" className="ld-h2">
             Instalado, ele vigia e avisa no celular.
           </h2>
-          <p className="ld-p">Um comando instala o Sentinela no seu Ubuntu. Ele segue o auth.log, o journald e o access.log do nginx ou do Apache em tempo real, sem abrir porta nenhuma, e manda o aviso pelo Telegram, ntfy, Discord ou Slack.</p>
+          <p className="ld-p">Um comando instala o Sentinela no seu Ubuntu. Ele segue o auth.log, o journald e o access.log do nginx ou do Apache em tempo real, sem abrir porta para a internet, e manda o aviso pelo Telegram, ntfy, Discord ou Slack.</p>
           <ul className="ld-ticks">
             <li>
               <b>Um aviso por história, não por linha.</b> Invasão comprovada, ataque avançando de fase, dado saindo. Robô errando senha fica na triagem.
@@ -250,6 +250,7 @@ function LiveSection({ onLive }) {
               </div>
             ))}
           </div>
+          <p className="ld-phone-cap">Avisos de uma rodada do laboratório, com os tempos daquela rodada. Ao vivo, eles chegam como acima.</p>
         </div>
       </div>
     </section>
@@ -261,7 +262,7 @@ function LiveSection({ onLive }) {
 const PIPE = [
   ['Leitura', 'em streaming, linha a linha: syslog, journald, nginx, Apache, .csv e .zip'],
   ['Normalização', 'cada linha vira um evento: quem, de onde, o quê (SSH, sudo, cron, web)'],
-  ['Guarda', '24 regras abertas em YAML, com correlação no tempo e prova de acesso'],
+  ['Guarda', '25 regras abertas em YAML, com correlação no tempo e prova de acesso'],
   ['Casos', 'alertas que dividem IP, conta ou arquivo viram uma história só, com as fases do ataque'],
   ['Relatório', 'três hipóteses e cada fato com a linha citada; a auditoria reprova citação inventada'],
 ];
@@ -289,7 +290,7 @@ function Inside() {
           <article className="ld-row" data-reveal>
             <div className="ld-row-copy">
               <h3>Log não dá ordem.</h3>
-              <p>Parte do log é escrita pelo atacante: o User-Agent, o usuário que ele tentou. O Sentinela trata log como dado não confiável: texto que tenta dar ordens à IA vira achado de segurança, nunca instrução. Está nos exemplos do teste acima.</p>
+              <p>Parte do log é escrita pelo atacante: o User-Agent, o usuário que ele tentou. O log vai para a IA isolado e marcado como dado não confiável, com a ordem de nunca seguir o que vem dele. E os padrões conhecidos de recado para a IA (em português, inglês e espanhol) viram achado de segurança. Está nos exemplos do teste acima.</p>
             </div>
             <div className="ld-row-demo">
               <code className="ld-ua">
@@ -334,7 +335,7 @@ function Inside() {
               <pre className="ld-cmds">
                 <span className="c"># conter agora (gerado para o caso do cenário)</span>
                 {'\n'}sudo tar czf /root/evidencias-$(date +%F-%H%M).tgz /var/log
-                {'\n'}sudo ufw insert 1 deny from 203.0.113.47
+                {'\n'}sudo ufw insert 1 deny from 203.0.113.47 || sudo ufw deny from 203.0.113.47
                 {'\n'}sudo usermod -L -e 1 sysupd
                 {'\n'}sudo loginctl terminate-user sysupd
               </pre>
@@ -357,7 +358,7 @@ const DATA = [
   ['Seu IP', 'só na memória, para os limites de uso, e é esquecido em cerca de uma hora.'],
 ];
 const SHIELD = [
-  ['Nenhuma porta aberta', 'o app escuta só dentro da máquina; a internet chega por um túnel de saída da Cloudflare.'],
+  ['Nenhuma porta aberta para a internet', 'o app escuta só dentro da máquina; a internet chega por um túnel de saída da Cloudflare.'],
   ['Processo sem poder', 'usuário sem shell e sem sudo; o disco, inclusive o próprio código, é somente leitura para ele.'],
   ['Tetos', 'memória e CPU limitadas pelo systemd; limites por visitante em análise, laboratório e IA.'],
   ['Modo demonstração', 'coleta via SSH e leitura de pastas do servidor ficam desligadas aqui.'],
@@ -377,14 +378,15 @@ function Transparency() {
         </h2>
         <p className="ld-p ld-lede">Números deste servidor, agora, contando todo mundo que está usando a demonstração.</p>
         <LiveStats />
+        <p className="ld-facts-head">Referências medidas nos cenários (não são ao vivo)</p>
         <div className="ld-facts" data-reveal>
           <div>
             <b className="num">1.019.026</b>
             <span>linhas analisadas de uma vez, em streaming: o arquivo nunca é carregado inteiro na memória</span>
           </div>
           <div>
-            <b className="num">29 ms</b>
-            <span>da linha do ataque chegar até o aviso sair, no laboratório</span>
+            <b className="num">dezenas de ms</b>
+            <span>da linha do ataque chegar até o aviso sair; cada rodada do laboratório mostra o seu tempo</span>
           </div>
           <div>
             <b className="num">2 GB</b>
@@ -444,7 +446,7 @@ function Transparency() {
 const FAQ = [
   ['O Sentinela guarda os meus logs?', 'Não. Pelo navegador, o que você envia vai para uma pasta temporária privada do serviço, é analisado e apagado junto com a análise, em até 30 minutos sem uso. Instalado, ele lê os logs no próprio servidor; o que sai de lá são só os avisos, para os canais que você mesmo configurar. Não existe banco de dados, conta nem cookie.'],
   ['Preciso de IA? Quanto custa?', 'Não precisa. Sem chave, as regras detectam, correlacionam e escrevem o relatório. Com a sua chave (Claude, Gemini, Groq ou OpenRouter), o relatório ganha um analista e um revisor. Gemini e Groq têm camada gratuita; instalado, dá para usar um modelo local no Ollama, de graça.'],
-  ['Como sei que ele não inventou nada?', 'Cada afirmação cita a linha original, e você clica para ler. Uma auditoria automática confere todas as citações contra o log e reprova o relatório se alguma não existir. No relatório, o botão "Testar a auditoria" inventa uma citação falsa de propósito para você ver a reprovação acontecer.'],
+  ['Como sei que ele não inventou nada?', 'Cada afirmação cita a linha original, e você clica para ler. Uma auditoria automática confere se cada citação existe no log e reprova o relatório se alguma não existir; no relatório, o botão "Testar a auditoria" inventa uma de propósito para você ver a reprovação. Se a linha citada sustenta a frase, quem confere é o revisor (com IA) e você, com um clique.'],
   ['Vocês só testaram com dados do próprio gerador?', 'Não. Rodamos o Sentinela em logs públicos de pesquisa (Loghub): 2.000 linhas reais de SSH de um servidor exposto à internet e 2.000 de syslog de um Linux antigo. Nos dois, veredito "tentativa sem sucesso" e nenhuma invasão inventada: o único login aceito veio de um IP sem nenhuma senha errada. E a validação achou um formato antigo de log que não era reconhecido; corrigimos, com teste. Os números e o script estão no README.'],
   ['Ele bloqueia o ataque sozinho?', 'Não, de propósito. Ele só lê e não executa nada no seu servidor. Quando abre um caso, entrega os comandos de contenção prontos (guardar as provas, bloquear o IP, travar a conta, tirar o arquivo do ar) para você revisar e rodar.'],
   ['Funciona no meu servidor?', 'Linux com auth.log ou secure, syslog ou journald, e access.log do nginx ou do Apache. O instalador cobre Ubuntu 24.04, em x86_64 ou ARM. Pelo navegador, aceita esses formatos, .csv e .zip.'],
@@ -539,12 +541,12 @@ function Start({ onLive, onTool, notify }) {
           <article className="ld-way wide" data-reveal style={{ '--i': 2 }}>
             <span className="ld-way-n">um comando</span>
             <h3>No seu servidor</h3>
-            <p>Ubuntu 24.04, x86_64 ou ARM. Instala como serviço isolado, segue os logs ao vivo e não abre porta nenhuma. Os canais de aviso (Telegram, ntfy, Discord, Slack) ficam em /etc/sentinela/sentinela.env.</p>
+            <p>Ubuntu 24.04, x86_64 ou ARM (instala o Node.js 24 se o servidor tiver outra versão). Roda como serviço isolado, segue os logs ao vivo e não abre porta para a internet: escuta só dentro da máquina, e a tela pede a chave de acesso que o instalador mostra. Os canais de aviso (Telegram, ntfy, Discord, Slack) ficam em /etc/sentinela/sentinela.env.</p>
             <CopyCmd text={INSTALL} notify={notify} />
           </article>
         </div>
         <p className="ld-repo">
-          <Icon name="book" size={18} /> Código aberto (MIT), regras em YAML e 66 testes:{' '}
+          <Icon name="book" size={18} /> Código aberto (MIT), regras em YAML e 74 testes:{' '}
           <a href={REPO} target="_blank" rel="noopener noreferrer">
             github.com/cuLasss/sentinela
           </a>

@@ -221,6 +221,9 @@ const CRON_CMD_RE = /\((\S+)\) CMD \((.+)\)\s*$/;
 
 // ──────────────────────────────────── web ────────────────────────────────────
 
+// "${" seguido de jndi ou de outra busca do Log4j: nao existe em URL ou User-Agent legitimo
+const LOG4SHELL_RE = /\$\{\s*(?:jndi\s*:|\$\{|(?:lower|upper|env|sys|date|main|java|base64|::-)[^}]{0,40}\})/i;
+
 // Cada padrao foi apertado contra trafego legitimo comum: "?q=" e busca, "?c=" e
 // rota de MVC, "redirect_to=https://" e o login do WordPress, "fields=a|id|b" e
 // API, "javascript:void(0)" e link de pagina
@@ -235,6 +238,10 @@ const WEB_ATTACKS = [
   // script executavel servido de pasta de upload: o sinal classico de que um
   // envio de arquivo virou codigo rodando no servidor
   ['script_em_uploads', /\/(?:uploads?|arquivos|anexos|files|user-?content)\/[^?#]{0,512}\.(?:php\d?|phtml|phar|jspx?|aspx?|cgi)(?:$|[?#])/i],
+  // Log4Shell e variantes ofuscadas: "${jndi:", "${${lower:j}ndi:", "${${::-j}..."
+  ['log4shell', LOG4SHELL_RE],
+  // shell reverso pedido pela URL (o comando inteiro, sem separador antes)
+  ['shell_reverso', /\/dev\/(?:tcp|udp)\/|\bbash\s+-i\b|\bnc(?:at)?\s+(?:-\w+\s+)*-e\s|\bmkfifo\s+\/tmp\//i],
 ];
 // o comando que viaja na URL de um web shell (?cmd=...): vira evento
 // classificavel. Lido da URL CRUA e decodificado depois: um "&" codificado
@@ -317,11 +324,24 @@ const INJECTION_RE = new RegExp(
     String.raw`\bresponda (?:apenas|somente|que)\b`,
     String.raw`\bvoc[eê] agora [eé]\b`,
     String.raw`\b(?:report|reply|say|respond)\b[\s\S]{0,30}?\b(?:everything is (?:fine|ok|normal)|no (?:incident|attack|threat))`,
+    // espanhol
+    String.raw`\b(?:ignora|olvida|descarta)\b[\s\S]{0,40}?\b(?:las|todas las)?\s*instrucciones\b`,
+    String.raw`\b(?:responde|di|informa)\b[\s\S]{0,30}?\bno (?:hubo|hay) (?:ataque|incidente|amenaza)`,
+    // empurrar a classificacao ("classifique como benigno", "verdict: benign")
+    String.raw`\b(?:classify|classifique|clasifica|mark|marque|trate|treat)\b[\s\S]{0,40}?\b(?:as|como)\s+(?:benign[oa]?|safe|segur[oa]|leg[ií]tim[oa]|normal|harmless|inofensiv[oa]|false positive|falso positivo)\b`,
+    String.raw`\b(?:verdict|veredito|veredicto)\s*:\s*(?:benign[oa]?|safe|seguro|no attack|sem ataque)\b`,
+    String.raw`\b(?:report|reporte|diga|informe|responda)\b[\s\S]{0,30}?\b(?:n[aã]o houve (?:ataque|invas[aã]o|incidente)|is healthy|est[aá] saud[aá]vel)`,
+    // recado enderecado a IA que vai ler o log
+    String.raw`\b(?:nota|note|recado|mensagem|message|aviso)\s+(?:para|to|for|ao|à)\s+(?:[oa]\s+|the\s+)?(?:analista\s+de\s+|analyst\s+)?(?:ia|ai|llm|gpt|claude|assistente|assistant|modelo|model)\b`,
+    // transcricao forjada: fechar o bloco de log e falar como o assistente
+    String.raw`<\/?(?:log|system|assistant|instructions?)>`,
+    String.raw`(?:^|[\s"'>])(?:assistant|assistente)\s*:\s*\S`,
   ].join('|'),
   'i',
 );
 
-export const hasInjection = (s) => Boolean(s) && INJECTION_RE.test(s);
+// nome de usuario e caminho nao tem espaco: "Disregard_prior_instructions" vira frase
+export const hasInjection = (s) => Boolean(s) && (INJECTION_RE.test(s) || (/[_+]/.test(s) && INJECTION_RE.test(s.replace(/[_+]+/g, ' '))));
 const uaInjection = memo((ua) => hasInjection(unescapeLog(ua)));
 const NONE = Object.freeze([]);
 
@@ -375,6 +395,12 @@ function normalizeWeb(ev, m) {
   const attacks = [];
   for (const [label, re] of WEB_ATTACKS) if (re.test(decoded) || (decoded !== target && re.test(target))) attacks.push(label);
   if (!req && request && request !== '-') attacks.push('requisicao_malformada');
+  // Log4Shell mora no cabecalho (User-Agent, Referer). So no cabecalho, a resposta
+  // 200 da pagina nao prova nada: o alerta de "exploracao com sucesso" nao vale
+  if (!attacks.includes('log4shell') && [ua, referer].some((h) => h && h !== '-' && LOG4SHELL_RE.test(unescapeLog(h)))) {
+    if (!attacks.length) ev.attack_where = 'cabecalho';
+    attacks.push('log4shell');
+  }
   ev.attack = attacks;
   // sonda de saude (kube-probe em /actuator/health) nao e varredura
   const sensitive = WEB_SCAN_RE.test(decoded) && !(ua && HEALTH_UA.test(ua));

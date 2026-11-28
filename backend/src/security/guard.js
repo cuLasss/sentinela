@@ -36,7 +36,10 @@ export const RULES_DIR = process.env.SENTINELA_RULES ?? fileURLToPath(new URL('.
 
 const LEVELS = { informational: 'info', low: 'baixa', medium: 'media', high: 'alta', critical: 'critica' };
 export const SEVERITY_RANK = { info: 0, baixa: 1, media: 2, alta: 3, critica: 4 };
-const CORRELATIONS = new Set(['event_count', 'value_count', 'temporal_ordered']);
+const CORRELATIONS = new Set(['event_count', 'value_count', 'temporal_ordered', 'distributed_then_access']);
+// rsyslog junta falhas identicas: "message repeated 5 times: [ Failed password ... ]"
+// sao cinco tentativas, nao uma
+const weight = (e) => (e.repeat > 1 ? e.repeat : 1);
 const MAX_KEYS_PER_RULE = 50_000;
 const MAX_ALERTS = 2_000;
 const EVIDENCE_HEAD = 4;
@@ -204,7 +207,7 @@ export function compileRule(doc, source = 'regra') {
     if (!CORRELATIONS.has(c.type)) throw new Error(`${where}: correlation.type "${c.type}" invalido (use ${[...CORRELATIONS].join(', ')})`);
     const rules = c.rules ?? [...names];
     for (const r of rules) if (!names.has(r)) throw new Error(`${where}: correlation.rules cita "${r}", que nao e uma selecao`);
-    if (c.type === 'temporal_ordered' && rules.length !== 2) throw new Error(`${where}: temporal_ordered precisa de exatamente 2 etapas`);
+    if ((c.type === 'temporal_ordered' || c.type === 'distributed_then_access') && rules.length !== 2) throw new Error(`${where}: ${c.type} precisa de exatamente 2 etapas`);
     const groupBy = c['group-by'] ?? ['src_ip'];
     const threshold = c.condition ?? {};
     correlation = {
@@ -216,6 +219,10 @@ export function compileRule(doc, source = 'regra') {
       gte: Number(threshold.gte ?? (threshold.gt !== undefined ? Number(threshold.gt) + 1 : 1)),
       field: c.field ?? null,
       minCount: c['min-count'] ?? {},
+      // distributed_then_access: IPs diferentes errando no grupo, e quantos deles
+      // miraram a conta que entrou
+      minDistinct: Number(c['min-distinct'] ?? 8),
+      minDistinctUser: Number(c['min-distinct-user'] ?? 3),
     };
     if (c.type === 'value_count' && !correlation.field) throw new Error(`${where}: value_count precisa de correlation.field`);
   } else {
@@ -320,7 +327,8 @@ export function createGuard(rules = loadRules()) {
     let st = m.get(key);
     if (!st) {
       if (m.size >= MAX_KEYS_PER_RULE) m.delete(m.keys().next().value);
-      st = { q: [], values: new Map() };
+      // w: soma dos pesos da fila (a fila guarda evidencia; a contagem e w)
+      st = { q: [], w: 0, values: new Map() };
       m.set(key, st);
     }
     return st;
@@ -330,7 +338,7 @@ export function createGuard(rules = loadRules()) {
     const okey = `${rule.id}|${g.key}`;
     const cur = open.get(okey);
     if (cur && ev.ts_ms - cur.last_ms <= rule.window) {
-      cur.count += 1;
+      cur.count += weight(ev);
       cur.last_ms = ev.ts_ms;
       cur.last_ts = ev.ts;
       const mark = markOf(ev);
@@ -374,8 +382,22 @@ export function createGuard(rules = loadRules()) {
     return a;
   }
 
-  const within = (q, ts, window) => {
-    while (q.length && ts - q[0].ts_ms > window) q.shift();
+  const within = (st, ts, window) => {
+    const q = st.q;
+    while (q.length && ts - q[0].ts_ms > window) st.w -= weight(q.shift());
+  };
+  const push = (st, ev) => {
+    st.q.push(ev);
+    st.w += weight(ev);
+  };
+  const reset = (st) => {
+    st.q = [];
+    st.w = 0;
+  };
+  // so guarda o necessario: inicio da rajada + as ultimas (o que sai da memoria sai da conta)
+  const trim = (st) => {
+    if (st.q.length <= 5000) return;
+    for (const e of st.q.splice(EVIDENCE_HEAD, st.q.length - 5000)) st.w -= weight(e);
   };
 
   function evaluate(rule, ev) {
@@ -397,11 +419,12 @@ export function createGuard(rules = loadRules()) {
       const cur = open.get(okey);
       if (cur && ev.ts_ms - cur.last_ms <= c.window) return void raise(rule, g, ev);
       const st = stateOf(rule, g.key);
-      st.q.push(ev);
-      within(st.q, ev.ts_ms, c.window);
-      if (st.q.length >= c.gte) {
-        raise(rule, g, ev, { count: st.q.length, seed: st.q.slice(0, -1) });
-        st.q = [];
+      push(st, ev);
+      within(st, ev.ts_ms, c.window);
+      trim(st);
+      if (st.w >= c.gte) {
+        raise(rule, g, ev, { count: st.w, seed: st.q.slice(0, -1) });
+        reset(st);
       }
       return;
     }
@@ -414,9 +437,47 @@ export function createGuard(rules = loadRules()) {
       const st = stateOf(rule, g.key);
       st.values.set(String(v), ev.ts_ms);
       for (const [val, ts] of st.values) if (ev.ts_ms - ts > c.window) st.values.delete(val);
-      if (st.q.length < EVIDENCE_HEAD) st.q.push(ev);
-      within(st.q, ev.ts_ms, c.window);
+      if (st.q.length < EVIDENCE_HEAD) push(st, ev);
+      within(st, ev.ts_ms, c.window);
       if (st.values.size >= c.gte) raise(rule, g, ev, { count: st.values.size, seed: st.q, vars: { distinct: st.values.size } });
+      return;
+    }
+
+    // distributed_then_access: muitos IPs errando senha no mesmo grupo (servidor),
+    // cada um pouco — e um deles, que tambem errou, entra numa conta que estava
+    // sendo mirada por varios. Nenhum IP sozinho parece insistente; o conjunto e
+    // o ataque. O admin que so errou a propria senha no meio do ruido nao casa:
+    // a conta dele nao era alvo de varios IPs
+    if (c.type === 'distributed_then_access') {
+      const [a, b] = c.rules;
+      const g = groupKey(rule, ev);
+      if (!g) return;
+      if (rule.selections[b].match(ev)) {
+        const st = state.get(rule.id).get(g.key);
+        if (!st) return;
+        within(st, ev.ts_ms, c.window);
+        const ips = new Set();
+        const onUser = new Set();
+        const mine = [];
+        for (const e of st.q) {
+          if (!e.src_ip) continue;
+          ips.add(e.src_ip);
+          if (e.user && e.user === ev.user) onUser.add(e.src_ip);
+          if (e.src_ip === ev.src_ip) mine.push(e);
+        }
+        if (ips.size >= c.minDistinct && onUser.size >= c.minDistinctUser && mine.length) {
+          const others = st.q.filter((e) => e.src_ip !== ev.src_ip && e.user === ev.user).slice(-2);
+          raise(rule, g, ev, { count: st.w + 1, seed: [...others, ...mine.slice(-2)], vars: { distinct: ips.size, on_user: onUser.size, a_count: st.w, gap: fmtSpan(ev.ts_ms - mine.at(-1).ts_ms) } });
+          reset(st);
+        }
+        return;
+      }
+      if (rule.selections[a].match(ev)) {
+        const st = stateOf(rule, g.key);
+        push(st, ev);
+        within(st, ev.ts_ms, c.window);
+        trim(st);
+      }
       return;
     }
 
@@ -427,11 +488,11 @@ export function createGuard(rules = loadRules()) {
       if (!g) return;
       const st = state.get(rule.id).get(g.key);
       if (!st) return;
-      within(st.q, ev.ts_ms, c.window);
+      within(st, ev.ts_ms, c.window);
       const need = Number(c.minCount[a] ?? 1);
-      if (st.q.length >= need) {
-        raise(rule, g, ev, { count: st.q.length + 1, seed: [...st.q.slice(0, EVIDENCE_HEAD - 1), st.q.at(-1)], vars: { a_count: st.q.length, gap: fmtSpan(ev.ts_ms - st.q.at(-1).ts_ms) } });
-        st.q = [];
+      if (st.w >= need && st.q.length) {
+        raise(rule, g, ev, { count: st.w + 1, seed: [...st.q.slice(0, EVIDENCE_HEAD - 1), st.q.at(-1)], vars: { a_count: st.w, gap: fmtSpan(ev.ts_ms - st.q.at(-1).ts_ms) } });
+        reset(st);
       }
       return;
     }
@@ -439,10 +500,9 @@ export function createGuard(rules = loadRules()) {
       const g = groupKey(rule, ev, a);
       if (!g) return;
       const st = stateOf(rule, g.key);
-      st.q.push(ev);
-      within(st.q, ev.ts_ms, c.window);
-      // so guarda o necessario: inicio da rajada + as ultimas (a contagem vem do tamanho)
-      if (st.q.length > 5000) st.q.splice(EVIDENCE_HEAD, st.q.length - 5000);
+      push(st, ev);
+      within(st, ev.ts_ms, c.window);
+      trim(st);
     }
   }
 

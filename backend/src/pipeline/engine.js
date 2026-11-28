@@ -90,14 +90,27 @@ export function createEngine(rules) {
     // antes). So estar no caso nao basta: robo que tentou e falhou nao "invadiu"
     const catchAll = new Set([...fallbackSizes].filter(([, paths]) => paths.size >= 3).map(([bytes]) => bytes));
     const g = guard.end({ catchAll });
-    const caseIps = new Set(g.cases.flatMap((c) => c.entities.access_ips ?? []));
     const loginsRes = logins.end();
     // as fases do caso incluem o que foi feito DENTRO das sessoes do invasor,
     // nao so o que disparou regra (um "id" de reconhecimento e descoberta)
     for (const c of g.cases) {
-      const extra = loginsRes.sessions.filter((s) => c.entities.logins.includes(s.id)).flatMap((s) => s.stages);
+      const sessions = loginsRes.sessions.filter((s) => c.entities.logins.includes(s.id));
+      const extra = sessions.flatMap((s) => s.stages);
       c.stages = STAGES.filter((st) => c.stages.includes(st) || extra.includes(st));
+      // quem abriu a sessao onde o ataque rodou entra no caso, mesmo sem nenhuma
+      // linha com IP nos alertas (login por CHAVE e o resto por sudo). Caso
+      // critico com comando suspeito dentro da sessao: aquele login foi o acesso
+      // do invasor — o IP vira invasor, entra no bloqueio e na contencao
+      for (const s of sessions) {
+        if (!s.ip) continue;
+        if (!c.entities.ips.includes(s.ip)) c.entities.ips.push(s.ip);
+        if (c.severity === 'critica' && s.suspicious > 0) {
+          c.entities.access_ips ??= [];
+          if (!c.entities.access_ips.includes(s.ip)) c.entities.access_ips.push(s.ip);
+        }
+      }
     }
+    const caseIps = new Set(g.cases.flatMap((c) => c.entities.access_ips ?? []));
     return {
       totals: {
         lines: lines.lines ?? n,
@@ -107,6 +120,8 @@ export function createEngine(rules) {
         with_tz: lines.with_tz ?? 0,
         synthetic_timestamps: lines.synthetic_timestamps ?? 0,
         ...counts,
+        // linhas lidas como syslog, como acesso web e como texto que nao sabemos ler
+        kinds: [...kinds.values()].reduce((s, k) => ({ syslog: s.syslog + (k.syslog ?? 0), web: s.web + (k.web ?? 0), outro: s.outro + (k.outro ?? 0) }), { syslog: 0, web: 0, outro: 0 }),
       },
       sources,
       window: { from: iso(first), to: iso(last) },

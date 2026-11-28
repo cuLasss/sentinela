@@ -22,12 +22,15 @@ async function req(path, { method = 'GET', body } = {}) {
   } catch {
     throw Object.assign(new Error(`Resposta inesperada do servidor (HTTP ${res.status}).`), { status: res.status });
   }
+  // instalado com chave de acesso: a sessao acabou (ou nunca comecou) — a tela pede a chave
+  if (res.status === 401 && data?.entrar) window.dispatchEvent(new CustomEvent('sentinela:entrar'));
   // o status acompanha o erro: 404 e "nao existe mais", 5xx e rede sao passageiros
   if (!data?.ok) throw Object.assign(new Error(data?.error ?? `Erro HTTP ${res.status}`), { status: res.status });
   return data;
 }
 
 export const getConfig = () => req('/api/config');
+export const enter = (chave) => req('/api/entrar', { method: 'POST', body: { chave } });
 export const listScenarios = () => req('/api/scenarios').then((d) => d.scenarios);
 export const listProviders = () => req('/api/providers');
 export const listRules = () => req('/api/rules').then((d) => d.rules);

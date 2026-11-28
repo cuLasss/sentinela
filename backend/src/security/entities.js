@@ -108,15 +108,17 @@ export function createActorIndex({ maxActors = 200_000 } = {}) {
           a.last_ts = ev.ts;
 
           if (SSH_FAIL.has(t)) {
-            a.ssh.failed += 1;
-            if (ev.invalid_user) a.ssh.invalid_user += 1;
-            if (ev.user === 'root') a.ssh.root_attempts += 1;
+            // "message repeated 5 times: [ Failed password ... ]" sao cinco tentativas
+            const w = ev.repeat > 1 ? ev.repeat : 1;
+            a.ssh.failed += w;
+            if (ev.invalid_user) a.ssh.invalid_user += w;
+            if (ev.user === 'root') a.ssh.root_attempts += w;
             // a ULTIMA falha antes do sucesso e o que fecha a rajada na linha do tempo
             a.ssh.last_fail = ev;
             // sem hora na linha: conta como a mesma rajada (a ordem do arquivo vale)
             const now = Number.isFinite(ev.ts_ms) ? ev.ts_ms : a.ssh.run_last_ms ?? 0;
             const gap = a.ssh.run_last_ms === null ? Infinity : now - a.ssh.run_last_ms;
-            a.ssh.run = gap <= BURST_GAP_MS ? a.ssh.run + 1 : 1;
+            a.ssh.run = gap <= BURST_GAP_MS ? a.ssh.run + w : w;
             a.ssh.run_last_ms = now;
             sample(a, ev, t);
           } else if (t === 'auth.ssh.invalid_user') {

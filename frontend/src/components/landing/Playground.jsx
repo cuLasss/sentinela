@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import * as api from '../../lib/api.js';
 import { n, VERDICT, STAGE_LABEL } from '../../lib/format.js';
 import { Icon, Sev, Spinner } from '../ui.jsx';
@@ -26,6 +26,14 @@ export default function Playground({ onOpen, notify }) {
   const [scroll, setScroll] = useState(0);
   const area = useRef(null);
   const gutter = useRef(null);
+  const out = useRef(null);
+  const editor = useRef(null);
+  // no celular o resultado fica abaixo do editor: ele sobe para a vista quando chega
+  useEffect(() => {
+    if (state !== 'done' || !out.current) return;
+    const r = out.current.getBoundingClientRect();
+    if (r.top > window.innerHeight * 0.75 || r.top < 0) out.current.scrollIntoView({ behavior: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
+  }, [state]);
   const lines = useMemo(() => text.split('\n'), [text]);
   const example = EXAMPLES.find((e) => e.id === exId);
   const stale = res && res.text !== text;
@@ -71,13 +79,16 @@ export default function Playground({ onOpen, notify }) {
     setHl(ln);
     const el = area.current;
     if (!el) return;
+    // editor fora da tela (celular, resultado embaixo): volta ate ele
+    const box = editor.current?.getBoundingClientRect();
+    if (box && (box.top < 70 || box.bottom > window.innerHeight)) editor.current.scrollIntoView({ block: 'center' });
     el.scrollTop = Math.max(0, (ln - 1) * LH - el.clientHeight / 2 + LH);
     setScroll(el.scrollTop);
     if (gutter.current) gutter.current.scrollTop = el.scrollTop;
   };
 
   const o = res?.o;
-  const verdict = o ? VERDICT[o.assessment.verdict] : null;
+  const verdict = o ? (o.assessment.unrecognized ? { label: 'Formato não reconhecido' } : VERDICT[o.assessment.verdict]) : null;
   const fileLines = (ids) => uniq((ids ?? []).map((id) => o.events[id]?.raw_ref).filter((r) => r?.file === 'colado.log').map((r) => r.line_no)).sort((x, y) => x - y);
   const attackers = o ? (o.actors ?? []).filter((x) => ['invasor', 'atacante', 'ruido'].includes(x.role)).slice(0, 3) : [];
 
@@ -91,7 +102,7 @@ export default function Playground({ onOpen, notify }) {
             </button>
           ))}
         </div>
-        <div className="pg-editor" style={{ '--lh': `${LH}px` }}>
+        <div className="pg-editor" ref={editor} style={{ '--lh': `${LH}px` }}>
           <div className="pg-gutter" ref={gutter} aria-hidden="true">
             {lines.map((_, i) => (
               <span key={i} className={hl === i + 1 && !stale ? 'on' : ''}>
@@ -125,21 +136,22 @@ export default function Playground({ onOpen, notify }) {
             {n(lines.filter((l) => l.trim()).length)} linhas · auth.log, syslog, journald ou access.log · nada fica guardado
           </span>
         </div>
-        {example?.tip && <p className="pg-tip">{example.tip}</p>}
+        {/* a dica fala do exemplo: some quando o texto ja e outro */}
+        {example?.tip && text === example.text && <p className="pg-tip">{example.tip}</p>}
       </div>
 
-      <div className="pg-out" aria-live="polite" aria-busy={state === 'running'}>
+      <div className="pg-out" ref={out} aria-live="polite" aria-busy={state === 'running'}>
         {state === 'idle' && (
           <div className="pg-empty">
             <Icon name="target" size={28} />
-            <p>O resultado aparece aqui: o veredito, o caso, os alertas e a linha que prova cada um.</p>
+            <p>O resultado aparece aqui: o veredito, o caso, os alertas e a linha de log de cada um.</p>
             <p className="muted small">O mesmo motor da instalação e do laboratório. Sem IA, sem chave, sem cadastro.</p>
           </div>
         )}
         {state === 'running' && (
           <div className="pg-empty">
             <Spinner label="Analisando" />
-            <p>Lendo as linhas, aplicando 24 regras, ligando as evidências…</p>
+            <p>Lendo as linhas, aplicando 25 regras, ligando as evidências…</p>
           </div>
         )}
         {state === 'error' && (
@@ -150,7 +162,7 @@ export default function Playground({ onOpen, notify }) {
         )}
         {state === 'done' && o && (
           <div className="pg-res">
-            <div className={`pg-verdict v-${o.assessment.verdict}`}>
+            <div className={`pg-verdict v-${o.assessment.unrecognized ? 'nao_reconhecido' : o.assessment.verdict}`}>
               <div className="pg-verdict-top">
                 <span className="muted small">veredito</span>
                 <Sev value={o.assessment.severity} />
@@ -188,7 +200,7 @@ export default function Playground({ onOpen, notify }) {
                         <p>{al.reason}</p>
                         {lns.length > 0 && (
                           <span className="pg-cites">
-                            prova:
+                            evidência:
                             {lns.slice(0, 6).map((ln) => (
                               <button key={ln} type="button" className={`ev${hl === ln ? ' on' : ''}`} onClick={() => focusLine(ln)} aria-label={`Mostrar a linha ${ln}`}>
                                 linha {ln}

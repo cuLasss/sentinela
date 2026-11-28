@@ -101,6 +101,11 @@ CONF
     chown root:"$SVC" "$ENVF"
     chmod 0640 "$ENVF"
   fi
+  # chave de acesso da tela e da API: quem ja esta na maquina (um www-data
+  # invadido, por exemplo) tambem e "local" e nao pode ler os logs pelo Sentinela
+  if ! grep -q '^SENTINELA_CHAVE=' "$ENVF"; then
+    echo "SENTINELA_CHAVE=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')" >> "$ENVF"
+  fi
 else
   # sem --vigia o modo e o de demonstracao: nada de ler os logs deste servidor
   rm -f "$DROPIN/vigia.conf"
@@ -114,10 +119,15 @@ for _ in $(seq 1 30); do
 done
 curl -fsS http://127.0.0.1:4000/api/config && echo
 if [ "$MODE" = vigia ]; then
-  curl -fsS http://127.0.0.1:4000/api/vigia && echo
-  echo "==> Sentinela VIGIANDO este servidor em 127.0.0.1:4000 (nenhuma porta aberta)"
+  CHAVE=$(grep -m1 '^SENTINELA_CHAVE=' "$ENVF" | cut -d= -f2-)
+  JAR=$(mktemp)
+  curl -fsS -c "$JAR" -H 'Content-Type: application/json' -d "{\"chave\":\"$CHAVE\"}" http://127.0.0.1:4000/api/entrar >/dev/null \
+    && curl -fsS -b "$JAR" http://127.0.0.1:4000/api/vigia && echo
+  rm -f "$JAR"
+  echo "==> Sentinela VIGIANDO este servidor em 127.0.0.1:4000 (nenhuma porta aberta para a internet)"
   echo "    painel: ssh -L 4000:127.0.0.1:4000 <este-servidor>  e abra http://localhost:4000"
-  echo "    avisos no celular: edite /etc/sentinela/sentinela.env e rode: sudo systemctl restart sentinela"
+  echo "    chave de acesso da tela: $CHAVE  (guardada em $ENVF)"
+  echo "    avisos no celular: edite $ENVF e rode: sudo systemctl restart sentinela"
 else
   echo "==> Sentinela no ar em 127.0.0.1:4000 (exponha pelo tunel da Cloudflare)"
 fi

@@ -104,8 +104,8 @@ const capacityGuard = (req, res) => {
 };
 
 export function mountAnalysisRoutes(app) {
-  app.get('/api/config', (_req, res) =>
-    ok(res, { public_demo: PUBLIC_DEMO, max_upload_mb: MAX_UPLOAD_MB, local_folders: an.localFoldersEnabled() && !PUBLIC_DEMO, report_headers: REPORT_HEADERS }),
+  app.get('/api/config', (req, res) =>
+    ok(res, { public_demo: PUBLIC_DEMO, max_upload_mb: MAX_UPLOAD_MB, local_folders: an.localFoldersEnabled() && !PUBLIC_DEMO, report_headers: REPORT_HEADERS, acesso: req.acesso ?? { exige: false, liberado: true } }),
   );
 
   app.get('/api/scenarios', (_req, res) => ok(res, { scenarios: listScenarios() }));

@@ -109,6 +109,47 @@ function useOverHero(active) {
   return over;
 }
 
+/** Sentinela instalado: a chave de acesso que o instalador mostrou (fica em /etc/sentinela/sentinela.env). */
+function Enter() {
+  const [chave, setChave] = useState('');
+  const [err, setErr] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const submit = async (e) => {
+    e.preventDefault();
+    setBusy(true);
+    setErr(null);
+    try {
+      await api.enter(chave);
+      window.location.reload();
+    } catch (x) {
+      setErr(x.message);
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="container page">
+      <form className="card card-pad stack enter" onSubmit={submit}>
+        <h1 className="section-title">Entrar no Sentinela</h1>
+        <p className="muted small">Este Sentinela lê os logs do servidor, então a tela pede a chave de acesso. O instalador mostrou a chave; ela também fica em /etc/sentinela/sentinela.env (SENTINELA_CHAVE).</p>
+        <label className="field">
+          <span>Chave de acesso</span>
+          <input className="input" type="password" autoComplete="current-password" value={chave} onChange={(e) => setChave(e.target.value)} autoFocus />
+        </label>
+        {err && (
+          <p className="small" role="alert" style={{ color: 'var(--crit)' }}>
+            {err}
+          </p>
+        )}
+        <div>
+          <button type="submit" className="btn btn-primary" disabled={busy || !chave.trim()}>
+            {busy ? <Spinner label="Entrando" /> : <Icon name="lock" />} Entrar
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}
+
 const Loading = () => (
   <div className="container page row" style={{ minHeight: '40vh', justifyContent: 'center' }}>
     <Spinner /> <span className="muted">Carregando…</span>
@@ -121,6 +162,7 @@ export default function App() {
   const [theme, toggleTheme] = useTheme();
   const [toast, setToast] = useState(null);
   const [title, setTitle] = useState(null);
+  const [mustEnter, setMustEnter] = useState(false);
 
   useEffect(() => {
     // so endereco de rota ("#/...") muda de pagina; ancora dentro da pagina
@@ -131,7 +173,15 @@ export default function App() {
       setRoute(parseHash());
     };
     window.addEventListener('hashchange', on);
-    api.getConfig().then(setConfig).catch(() => setConfig({ public_demo: false, max_upload_mb: 50 }));
+    const enter = () => setMustEnter(true);
+    window.addEventListener('sentinela:entrar', enter);
+    api
+      .getConfig()
+      .then((c) => {
+        setConfig(c);
+        if (c.acesso?.exige && !c.acesso.liberado) setMustEnter(true);
+      })
+      .catch(() => setConfig({ public_demo: false, max_upload_mb: 50 }));
     // abriu bem: uma falha futura de carregamento pode recarregar sozinha de novo
     const t = setTimeout(() => {
       try {
@@ -142,6 +192,7 @@ export default function App() {
     }, 10_000);
     return () => {
       window.removeEventListener('hashchange', on);
+      window.removeEventListener('sentinela:entrar', enter);
       clearTimeout(t);
     };
   }, []);
@@ -185,7 +236,8 @@ export default function App() {
   const toHome = () => go({ view: 'inicio' });
 
   let page;
-  if (landing) page = <Landing onLive={toLab} onTool={toTool} onOpen={(id) => go({ view: 'analise', id })} notify={notify} />;
+  if (mustEnter) page = <Enter />;
+  else if (landing) page = <Landing onLive={toLab} onTool={toTool} onOpen={(id) => go({ view: 'analise', id })} notify={notify} />;
   else if (tool) page = <Home config={config} onOpen={(id) => go({ view: 'analise', id })} onLive={toLab} notify={notify} />;
   else if (route.view === 'lab') page = <LabView onOpen={(id) => go({ view: 'analise', id })} notify={notify} />;
   else if (route.view === 'resultado') page = <SharedResult token={route.token} onLive={toLab} onHome={toHome} />;
@@ -215,8 +267,8 @@ export default function App() {
           )}
           <span className="spacer" />
           {landing && (
-            <button type="button" className="btn btn-ghost hide-sm" onClick={toTool}>
-              <Icon name="upload" /> Analisar logs
+            <button type="button" className="btn btn-ghost" onClick={toTool} aria-label="Analisar logs">
+              <Icon name="upload" /> <span className="hide-sm">Analisar logs</span>
             </button>
           )}
           {route.view !== 'lab' && (

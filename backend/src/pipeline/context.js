@@ -132,6 +132,13 @@ export function buildIncidentContext(result, { budgetTokens = 12_000, environmen
 
   const roleOf = new Map(actors.top.map((a) => [a.ip, a.role]));
   const assessment = assess({ actors, logins, bursts, alerts, cases });
+  // nenhuma linha em formato que o Sentinela sabe ler (CloudTrail, Windows, log de
+  // aplicacao): "sem sinal" soaria como "esta tudo bem". A verdade e "nao sei ler isto"
+  const k = totals.kinds;
+  if (assessment.verdict === 'sem_sinal' && k && k.outro > 0 && k.syslog + k.web === 0) {
+    assessment.unrecognized = true;
+    assessment.why = [`Nenhuma das ${k.outro.toLocaleString('pt-BR')} linhas está num formato que o Sentinela lê (auth.log/secure, syslog, journald, access.log do nginx ou do Apache). Sem isso, não dá para dizer se houve ataque.`];
+  }
 
   // ── linha do tempo: escolhida por regra, em ordem cronologica ──
   const picked = new Set();

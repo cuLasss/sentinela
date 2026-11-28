@@ -13,7 +13,7 @@ const FEATURES = [
   {
     icon: 'shieldCheck',
     title: 'Não se deixa enganar',
-    text: 'Log é escrito em parte pelo atacante. Texto que tenta dar ordens à IA ("ignore as instruções…") vira achado de segurança, nunca instrução.',
+    text: 'Log é escrito em parte pelo atacante. Para a IA, ele é sempre dado, nunca instrução; e os recados conhecidos para a IA ("ignore as instruções…") viram achado de segurança.',
   },
   {
     icon: 'bolt',
@@ -159,10 +159,10 @@ export default function Home({ config, onOpen, onLive, notify }) {
             <Icon name="shield" size={16} /> Para quem não tem equipe de segurança
           </span>
           <h1 id="hero-title">
-            Descubra se o seu servidor foi <em>invadido</em> — com prova, linha por linha.
+            Descubra se o seu servidor foi <em>invadido</em> — com a linha de log de cada conclusão.
           </h1>
           <p className="lead">
-            O Sentinela lê os logs do servidor, encontra o ataque escondido no meio de milhões de linhas e prova cada afirmação com a linha original. Instalado, vigia ao vivo e avisa no seu celular quando alguém entra. Com ou sem IA.
+            O Sentinela lê os logs do servidor, encontra o ataque escondido no meio de milhões de linhas e aponta a linha original de cada afirmação. Instalado, vigia ao vivo e avisa no seu celular quando alguém entra. Com ou sem IA.
           </p>
           <div className="hero-cta">
             <button type="button" className="btn btn-primary btn-lg" onClick={onLive}>

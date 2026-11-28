@@ -29,10 +29,25 @@ export function containmentSteps(c, alerts, events) {
   const steps = [{ title: 'Guardar as provas antes de mexer em qualquer coisa', cmds: ['sudo tar czf /root/evidencias-$(date +%F-%H%M).tgz /var/log'] }];
 
   const ips = c.entities.ips.filter((ip) => isIp(ip) && !PRIVATE.test(ip));
-  if (ips.length) steps.push({ title: ips.length > 1 ? 'Bloquear os IPs do invasor' : 'Bloquear o IP do invasor', cmds: ips.map((ip) => `sudo ufw insert 1 deny from ${ip}`) });
+  // "insert 1" poe o bloqueio na frente de qualquer liberacao; num ufw ainda sem
+  // regra nenhuma ele falha ("Invalid position"), e o deny comum resolve
+  if (ips.length)
+    steps.push({
+      title: ips.length > 1 ? 'Bloquear os IPs do invasor' : 'Bloquear o IP do invasor',
+      cmds: ips.map((ip) => `sudo ufw insert 1 deny from ${ip} || sudo ufw deny from ${ip}`),
+      note: 'Confira com sudo ufw status: com o ufw desligado, a regra fica guardada mas não vale (antes de ligar, libere o SSH: sudo ufw allow OpenSSH).',
+    });
 
   const out = (c.entities.iocs ?? []).filter((x) => IPV4.test(x) && !PRIVATE.test(x));
-  if (out.length) steps.push({ title: 'Cortar a saída para o servidor de onde vem a ferramenta', cmds: out.map((ip) => `sudo ufw insert 1 deny out to ${ip}`) });
+  if (out.length) steps.push({ title: 'Cortar a saída para o servidor de onde vem a ferramenta', cmds: out.map((ip) => `sudo ufw insert 1 deny out to ${ip} || sudo ufw deny out to ${ip}`) });
+
+  // chave SSH plantada: a porta dos fundos que sobrevive a troca de senha
+  if (evidence.some((e) => e.type === 'persistence.ssh_key' || e.cmd_type === 'persistence.ssh_key'))
+    steps.push({
+      title: 'Tirar a chave SSH que o invasor plantou',
+      cmds: ['sudo cat -n /root/.ssh/authorized_keys', `sudo sh -c 'for f in /home/*/.ssh/authorized_keys; do echo "== $f"; cat -n "$f"; done'`],
+      note: 'Apague as linhas de chave que você não reconhece (a do invasor costuma ser a última) e só depois troque as senhas.',
+    });
 
   const scripts = [...new Set(evidence.filter((e) => e.http?.path && e.http.status < 400).map((e) => e.http.path.split('?')[0]).filter((p) => SCRIPT.test(p)))];
   for (const p of scripts.slice(0, 2)) {

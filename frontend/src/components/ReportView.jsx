@@ -95,7 +95,7 @@ function AuditTest({ id }) {
               </span>
             ))}
           </blockquote>
-          <p className="small muted">O relatório de verdade continua como está, aprovado. Com IA conectada, é esta auditoria que barra um relatório com prova inventada e mostra o das regras no lugar.</p>
+          <p className="small muted">O relatório de verdade continua como está. Com IA conectada, é esta auditoria que barra um relatório com citação inventada e mostra o das regras no lugar. Ela confere que cada citação existe no log; se a linha sustenta a frase, quem confere é o revisor e você, clicando nela.</p>
           <div>
             <button type="button" className="btn btn-sm btn-ghost" onClick={() => setT(null)}>
               Fechar o teste

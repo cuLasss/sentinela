@@ -27,6 +27,7 @@ import { mountProfileRoutes } from './routes/profiles.js';
 import * as profiles from './ssh/profiles.js';
 import { PROVIDERS } from './ai/providers.js';
 import { startSampler, snapshot as statsSnapshot } from './stats.js';
+import { accessGuard } from './routes/acesso.js';
 import { labCount } from './live/lab.js';
 import { count as analysesOpen } from './pipeline/analysis.js';
 
@@ -119,6 +120,11 @@ app.post('/api/lab/:id/celular', limit('celular', 6, 600_000));
 // evidencia clicavel le arquivo do disco: generoso para quem clica, curto para quem martela
 app.get('/api/analysis/:id/raw', limit('evidencia', 240, 60_000, { anyMethod: true }));
 app.use(express.json({ limit: '2mb' }));
+// instalado: a API inteira pede a chave de acesso (quem ja esta na maquina tambem e "local")
+const access = accessGuard({ chave: PUBLIC_DEMO ? null : process.env.SENTINELA_CHAVE || null });
+app.post('/api/entrar', limit('entrar', 10, 600_000));
+app.use(access.middleware);
+access.mount(app);
 
 // Demonstracao publica: a coleta via SSH conectaria ESTE servidor a maquinas de
 // terceiros. Fica desligada — ferramenta de seguranca so roda em sistema proprio.
@@ -530,6 +536,7 @@ const wss = new WebSocketServer({ server, path: '/ws' });
 
 wss.on('connection', (ws, req) => {
   if (PUBLIC_DEMO) return ws.close(1008, 'coleta SSH desativada na demonstracao publica');
+  if (access.required && !access.loggedIn(req)) return ws.close(1008, 'entre com a chave de acesso');
   const sessionId = new URL(req.url, 'http://x').searchParams.get('session');
   let session;
   try {

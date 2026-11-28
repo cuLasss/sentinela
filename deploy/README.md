@@ -53,7 +53,7 @@ O mesmo instalador, com `--vigia`, coloca o Sentinela de olho nos logs **deste**
 git clone https://github.com/cuLasss/sentinela && sudo bash sentinela/deploy/instalar.sh --vigia
 ```
 
-- **Só leitura:** o usuário do serviço ganha os grupos `adm` e `systemd-journal` (quando existem) para ler `/var/log` e o journald. Nenhum comando é executado no servidor e nenhuma porta é aberta: o painel fica em 127.0.0.1:4000. Para abrir: `ssh -L 4000:127.0.0.1:4000 <servidor>` e depois http://localhost:4000.
+- **Só leitura:** o usuário do serviço ganha os grupos `adm` e `systemd-journal` (quando existem) para ler `/var/log` e o journald. Nenhum comando é executado no servidor e nenhuma porta é aberta para a internet: o painel fica em 127.0.0.1:4000. Para abrir: `ssh -L 4000:127.0.0.1:4000 <servidor>` e depois http://localhost:4000, com a chave de acesso que o instalador mostra (fica em `/etc/sentinela/sentinela.env`, `SENTINELA_CHAVE`). Sem a chave, nem um usuário da própria máquina lê os logs pelo Sentinela.
 - **Fontes:** detectadas sozinhas (`auth.log`/`secure`, `syslog`/`messages`, access log do nginx/apache). Sem `auth.log`, como no Debian 12+, ele segue o journald. Para escolher: `SENTINELA_VIGIA_FONTES=/var/log/auth.log,/var/log/nginx/access.log`.
 - **Avisos no celular:** em `/etc/sentinela/sentinela.env` (0640, só o root e o serviço leem), preencha um ou mais canais e rode `sudo systemctl restart sentinela`:
   - Telegram: `SENTINELA_TELEGRAM_TOKEN` (do @BotFather) e `SENTINELA_TELEGRAM_CHAT`;

@@ -1333,11 +1333,27 @@
   color: var(--text);
   font-family: var(--mono);
 }
+.ld-facts-head {
+  margin-top: 26px;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 12px;
+}
+.ld-phone-cap {
+  max-width: 330px;
+  margin: 12px auto 0;
+  color: var(--muted);
+  font-size: 12.5px;
+  text-align: center;
+}
+.pg-verdict.v-nao_reconhecido {
+  border-left-color: var(--low);
+}
 .ld-facts {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 18px;
-  margin-top: 22px;
+  margin-top: 10px;
 }
 .ld-facts div {
   display: grid;

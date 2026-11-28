@@ -122,7 +122,8 @@ export default function Workspace({ analysis, overview, config, notify, onAnalys
   const ov = overview;
   const f = ov.funnel;
   const as = ov.assessment;
-  const verdict = VERDICT[as.verdict] ?? VERDICT.sem_sinal;
+  // nenhuma linha num formato que ele le: "sem sinal" soaria como "esta tudo bem"
+  const verdict = as.unrecognized ? { label: 'Formato não reconhecido', icon: 'info' } : VERDICT[as.verdict] ?? VERDICT.sem_sinal;
   const stages = useMemo(() => [...new Set(ov.cases.flatMap((c) => c.stages))], [ov]);
   const openEvidence = useCallback((id) => setEvidence(id), []);
   const hasKey = Boolean(analysis?.hasApiKey);
