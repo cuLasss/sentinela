@@ -1,0 +1,39 @@
+[Unit]
+Description=Cloudflare Tunnel do Sentinela (sentinela.cul4s.com -> 127.0.0.1:4000)
+After=network-online.target sentinela.service
+Wants=network-online.target
+
+[Service]
+Type=notify
+# O token NAO fica neste arquivo (unit e legivel por qualquer usuario da VM):
+# so o root le /etc/cloudflared/sentinela.env (0600), e o systemd entrega a
+# variavel TUNNEL_TOKEN ao processo, que roda sem privilegio nenhum.
+EnvironmentFile=/etc/cloudflared/sentinela.env
+ExecStart=/usr/local/bin/cloudflared --no-autoupdate tunnel run
+Restart=on-failure
+RestartSec=5s
+TimeoutStartSec=60
+DynamicUser=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+SystemCallArchitectures=native
+MemoryMax=256M
+
+[Install]
+WantedBy=multi-user.target

@@ -212,6 +212,8 @@ const UPLOAD_DIR_RE = /\/(?:uploads?|arquivos|anexos|files|user-?content)\//i;
 const HIDDEN_FILE_RE = /\/\.[^/]+$/;
 const MB = 1_048_576;
 const WEB_SCAN_RE = /\/(?:\.env\b|\.git\/|\.svn\/|\.aws\/|\.ssh\/|\.DS_Store|wp-login\.php|wp-admin|xmlrpc\.php|phpmyadmin|pma\/|adminer|actuator|server-status|vendor\/phpunit|cgi-bin\/|boaform|HNAP1|config\.(?:php|json|ya?ml)\b|backup\.(?:zip|sql|tar)|shell\.php|\.well-known\/security\.txt)/i;
+/** Caminho que so um robo de ataque procura (/.env, /.git, /wp-login.php...). */
+export const isSensitivePath = (p) => WEB_SCAN_RE.test(p ?? '');
 const CRAWLER_UA = /Googlebot|bingbot|DuckDuckBot|YandexBot|Baiduspider|Applebot|facebookexternalhit|Slurp|AhrefsBot|SemrushBot/i;
 const SCANNER_UA = /sqlmap|nikto|nmap|masscan|zgrab|nuclei|dirbuster|gobuster|ffuf|Fuzz Faster U Fool|wpscan|acunetix|nessus|openvas|feroxbuster|hydra|WhatWeb|Nmap Scripting/i;
 const TOOL_UA = /^(?:curl|Wget|python-requests|python-urllib|Go-http-client|libwww-perl|okhttp|Java\/|axios|node-fetch)/i;

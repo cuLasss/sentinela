@@ -24,7 +24,7 @@ import { pipeline } from 'node:stream/promises';
 import { openSource } from './generic.js';
 import { createBurstSessionizer, createSignatureIndex } from './sessionize.js';
 import { buildIncidentContext, renderContextForPrompt, fontesDoPrompt } from './context.js';
-import { normalizeEvent, STAGES } from '../security/normalize.js';
+import { normalizeEvent, isSensitivePath, STAGES } from '../security/normalize.js';
 import { createActorIndex } from '../security/entities.js';
 import { createLoginTracker } from '../security/logins.js';
 import { createGuard, loadRules, ruleMeta } from '../security/guard.js';
@@ -369,6 +369,10 @@ export async function run(a, { environment = {}, budgetTokens, silent = false } 
     const totals = { lines: 0, records: 0, orphans: 0, bytes: prog.bytes, by_family: {}, by_stage: {}, by_type: {}, web_requests: 0, web_status: { '2xx': 0, '3xx': 0, '4xx': 0, '5xx': 0 }, injections: 0, with_tz: 0, synthetic_timestamps: 0 };
     const notable = [];
     const injections = [];
+    // "pagina padrao": tamanho de resposta 200 dado a caminhos que nao existem
+    // (/.env, /wp-login.php...). Tres caminhos assim com o MESMO tamanho = o site
+    // devolve a mesma pagina para tudo (SPA), e 200 deixa de provar execucao
+    const fallbackSizes = new Map(); // bytes → caminhos distintos
     const kinds = new Map(); // arquivo → { syslog, web, outro }: rotulo da fonte na tela
     let first = Infinity;
     let last = -Infinity;
@@ -398,7 +402,15 @@ export async function run(a, { environment = {}, budgetTokens, silent = false } 
       }
       if (ev.stage) totals.by_stage[ev.stage] = (totals.by_stage[ev.stage] ?? 0) + 1;
       if (ev.event_type) totals.by_type[ev.event_type] = (totals.by_type[ev.event_type] ?? 0) + 1;
-      if (ev.kind === 'web') totals.web_requests += 1;
+      if (ev.kind === 'web') {
+        totals.web_requests += 1;
+        const h = ev.http;
+        if (h.status >= 200 && h.status < 300 && h.bytes >= 200 && ev.event_type !== 'web.request' && ev.event_type !== 'web.crawler' && isSensitivePath(h.path)) {
+          let paths = fallbackSizes.get(h.bytes);
+          if (!paths && fallbackSizes.size < 2_000) fallbackSizes.set(h.bytes, (paths = new Set()));
+          if (paths && paths.size < 10) paths.add(h.path.split('?')[0]);
+        }
+      }
       if (ev.injection) {
         totals.injections += 1;
         if (injections.length < 50) injections.push(ev);
@@ -436,10 +448,12 @@ export async function run(a, { environment = {}, budgetTokens, silent = false } 
     }
 
     const iso = (ms) => (Number.isFinite(ms) ? new Date(Math.floor(ms)).toISOString() : null);
-    // a Guarda fecha primeiro: IP que aparece num caso e invasor, mesmo sem
-    // nenhuma falha de senha (ex.: quem entra pela porta dos fundos criada antes)
-    const g = guard.end();
-    const caseIps = new Set(g.cases.flatMap((c) => c.entities.ips));
+    // a Guarda fecha primeiro: IP com ACESSO provado num caso e invasor, mesmo
+    // sem nenhuma falha de senha (ex.: quem entra pela porta dos fundos criada
+    // antes). So estar no caso nao basta: robo que tentou e falhou nao "invadiu"
+    const catchAll = new Set([...fallbackSizes].filter(([, paths]) => paths.size >= 3).map(([bytes]) => bytes));
+    const g = guard.end({ catchAll });
+    const caseIps = new Set(g.cases.flatMap((c) => c.entities.access_ips ?? []));
     const loginsRes = logins.end();
     // as fases do caso incluem o que foi feito DENTRO das sessoes do invasor,
     // nao so o que disparou regra (um "id" de reconhecimento e descoberta)
@@ -452,7 +466,7 @@ export async function run(a, { environment = {}, budgetTokens, silent = false } 
       sources,
       window: { from: iso(first), to: iso(last) },
       groups: index.groups(),
-      actors: actors.result({ invaders: caseIps }),
+      actors: actors.result({ invaders: caseIps, catchAll }),
       logins: loginsRes,
       bursts: bursts.end(),
       alerts: g.alerts,

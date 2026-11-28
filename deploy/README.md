@@ -24,16 +24,24 @@ O script instala o Node.js 24 LTS pelo repositório assinado da NodeSource, cria
 
 ## 2. Publicar com o túnel da Cloudflare
 
-1. No painel da Cloudflare: **Zero Trust → Networks → Tunnels → Create a tunnel → Cloudflared**, com o nome `sentinela`. Copie o *token* do comando de instalação.
-2. No servidor, instale o `cloudflared` pelo repositório oficial e registre o túnel. O token não precisa aparecer em lugar nenhum além do próprio comando:
+1. No painel da Cloudflare: **Networking → Tunnels → Create a Tunnel** (ou **Zero Trust → Networks → Tunnels**), com o nome `sentinela`. Copie o *token* do comando de instalação, mas **não rode** o comando.
+2. No servidor, instale o `cloudflared` pelo repositório oficial:
    ```bash
    sudo mkdir -p --mode=0755 /usr/share/keyrings
    curl -fsSL https://pkg.cloudflare.com/cloudflare-main.gpg | sudo tee /usr/share/keyrings/cloudflare-main.gpg >/dev/null
    echo "deb [signed-by=/usr/share/keyrings/cloudflare-main.gpg] https://pkg.cloudflare.com/cloudflared any main" | sudo tee /etc/apt/sources.list.d/cloudflared.list
    sudo apt-get update && sudo apt-get install -y cloudflared
-   sudo cloudflared service install <TOKEN>
    ```
-3. No túnel, em **Public Hostname**: subdomínio `sentinela`, o seu domínio, serviço `HTTP` → `localhost:4000`.
+3. Ligue o conector com o serviço endurecido deste repositório. O token é digitado sem eco e vai para um arquivo que só o root lê:
+   ```bash
+   sudo install -m 644 /opt/sentinela/app/deploy/cloudflared-sentinela.service /etc/systemd/system/
+   sudo install -d -m 700 /etc/cloudflared
+   read -rs -p "Token do túnel: " T && printf 'TUNNEL_TOKEN=%s\n' "$T" | sudo tee /etc/cloudflared/sentinela.env >/dev/null; unset T; echo
+   sudo chmod 600 /etc/cloudflared/sentinela.env
+   sudo systemctl daemon-reload && sudo systemctl enable --now cloudflared-sentinela
+   ```
+   Por que não `cloudflared service install <TOKEN>`: esse comando grava o token dentro do arquivo do serviço, que **qualquer usuário do servidor lê**. Com o token, outro programa da máquina poderia se passar pelo conector. Aqui o conector roda como usuário dinâmico, sem privilégio e sem capacidades, e o caminho do binário é o do pacote oficial (`/usr/local/bin/cloudflared`).
+4. Na aba **Routes** do túnel: **Add route → Published application**, subdomínio `sentinela`, o seu domínio, serviço `http://localhost:4000`.
 
 Pronto: o site fica em `https://sentinela.<seu-domínio>`, com o certificado e a proteção da Cloudflare.
 
@@ -42,6 +50,7 @@ Pronto: o site fica em `https://sentinela.<seu-domínio>`, com o certificado e a
 ```bash
 systemctl status sentinela            # estado
 journalctl -u sentinela -f            # log (método e rota; nunca corpo de requisição)
+systemctl status cloudflared-sentinela   # túnel (4 conexões registradas = no ar)
 sudo bash /opt/sentinela/app/deploy/instalar.sh   # atualizar
 ```
 

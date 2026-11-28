@@ -39,7 +39,7 @@ function newActor(ip) {
     last_ts: null,
     events: 0,
     ssh: { failed: 0, invalid_user: 0, root_attempts: 0, probes: 0, users: new Set(), users_overflow: 0, accepted: [] },
-    web: { requests: 0, status: { '2xx': 0, '3xx': 0, '4xx': 0, '5xx': 0 }, attacks: {}, scans: 0, crawler: 0, ua: {}, ua_sample: null, paths: [], webshell_ok: 0 },
+    web: { requests: 0, status: { '2xx': 0, '3xx': 0, '4xx': 0, '5xx': 0 }, attacks: {}, scans: 0, crawler: 0, ua: {}, ua_sample: null, paths: [], webshell_ok: 0, webshell_sizes: null, webshell_real: null },
     injection: 0,
     firewall_blocks: 0,
     samples: [],
@@ -141,7 +141,13 @@ export function createActorIndex({ maxActors = 200_000 } = {}) {
                 w.attacks[label] = (w.attacks[label] ?? 0) + 1;
                 sample(a, ev, `web:${label}`, 2);
               }
-              if (t === 'web.webshell' && ev.http.status < 400) w.webshell_ok += 1;
+              if (t === 'web.webshell' && ev.http.status < 400) {
+                w.webshell_ok += 1;
+                // o tamanho de cada resposta: no fim, as que tem o tamanho da
+                // "pagina padrao" do site (SPA) deixam de contar como execucao
+                const sizes = (w.webshell_sizes ??= new Map());
+                if (sizes.size < 50 || sizes.has(ev.http.bytes)) sizes.set(ev.http.bytes, (sizes.get(ev.http.bytes) ?? 0) + 1);
+              }
             } else if (t === 'web.crawler') {
               w.crawler += 1;
               sample(a, ev, t, 1);
@@ -182,13 +188,20 @@ export function createActorIndex({ maxActors = 200_000 } = {}) {
       }
     },
 
-    result({ invaders = new Set() } = {}) {
+    result({ invaders = new Set(), catchAll = new Set() } = {}) {
       const list = [];
       const byRole = { invasor: 0, atacante: 0, ruido: 0, crawler: 0, legitimo: 0, normal: 0 };
       for (const a of actors.values()) {
+        // "200" do web shell com o tamanho da pagina padrao do site nao prova execucao
+        if (a.web.webshell_sizes && catchAll.size) {
+          let fake = 0;
+          for (const [bytes, count] of a.web.webshell_sizes) if (catchAll.has(bytes)) fake += count;
+          a.web.webshell_real = a.web.webshell_ok - fake;
+        }
         const r = classifyActor(a);
         // a regra por IP nao enxerga a historia inteira; a Guarda enxerga: quem
-        // esta num caso e invasor, mesmo que nunca tenha errado uma senha
+        // tem ACESSO provado num caso (login aceito, comando pelo web shell,
+        // dados baixados) e invasor, mesmo que nunca tenha errado uma senha
         if (invaders.has(a.ip) && r.role !== 'invasor') {
           a.role_by_rule = r.role;
           r.role = 'invasor';
@@ -252,7 +265,7 @@ export function classifyActor(a) {
   const success = a.ssh.accepted.length > 0;
   const systematic = attempts >= 5 || users >= 3 || webAttacks >= 3 || a.web.scans >= 5;
 
-  if ((success && (attempts >= 5 || webAttacks >= 3)) || a.web.webshell_ok > 0) {
+  if ((success && (attempts >= 5 || webAttacks >= 3)) || (a.web.webshell_real ?? a.web.webshell_ok) > 0) {
     return { role: 'invasor', score: 10_000 + attempts + webAttacks * 5 };
   }
   if (systematic || a.injection > 0) {

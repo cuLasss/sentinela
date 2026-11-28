@@ -451,9 +451,14 @@ export function createGuard(rules = loadRules()) {
       if (typed) for (const r of typed) evaluate(r, ev);
       for (const r of generic) evaluate(r, ev);
     },
-    end() {
-      const finalized = alerts.map(finalizeAlert);
-      return { alerts: finalized, cases: buildCases(finalized), by_rule: summarizeByRule(finalized), dropped };
+    /**
+     * `catchAll`: tamanhos de resposta da "pagina padrao" do site (o que ele
+     * devolve com 200 para qualquer caminho, como um SPA). Alerta que so se
+     * sustenta num 200 desse tamanho nao prova execucao e cai para baixa.
+     */
+    end({ catchAll = new Set() } = {}) {
+      const finalized = alerts.map(finalizeAlert).map((al) => suppressCatchAll(al, catchAll));
+      return { alerts: finalized, cases: buildCases(finalized), by_rule: summarizeByRule(finalized), dropped, catch_all: [...catchAll] };
     },
   };
 }
@@ -509,7 +514,32 @@ function finalizeAlert(a) {
   };
 }
 
+// ──────────────────────── pagina padrao (catch-all) ───────────────────────────
+// Regras cujo alerta depende de a resposta do site ser de verdade: num site que
+// devolve 200 com a mesma pagina para qualquer caminho, "/shell.php?cmd=id → 200"
+// e so a pagina inicial de novo, nao um web shell.
+const NEEDS_REAL_RESPONSE = new Set(['web-shell', 'web-exploracao-com-sucesso', 'web-upload-executado', 'web-exfiltracao']);
+
+function suppressCatchAll(al, catchAll) {
+  if (!catchAll.size || !NEEDS_REAL_RESPONSE.has(al.rule_id)) return al;
+  // o envio (POST) nao conta: o que precisa ser real e a resposta ao acesso
+  const ok = al.evidence.filter((e) => e.http && e.http.method !== 'POST' && e.http.status >= 200 && e.http.status < 300);
+  if (!ok.length || !ok.every((e) => catchAll.has(e.http.bytes))) return al;
+  for (const e of ok) e.catch_all = true;
+  return {
+    ...al,
+    severity: 'baixa',
+    suppressed: 'pagina_padrao',
+    reason: `${al.reason} — provável falso positivo: o site devolve a mesma página (${ok[0].http.bytes} bytes) para qualquer caminho, então este 200 não prova execução`,
+  };
+}
+
 // ─────────────────────────────── casos ────────────────────────────────────────
+
+// ACESSO provado: login aceito, comando que de fato rodou pelo web shell, dados
+// baixados. Estar no mesmo caso que um alerta alto nao faz de um IP "invasor".
+const ACCESS_TYPES = new Set(['auth.ssh.accepted', 'auth.ssh.root_accepted']);
+const provesAccess = (e) => !e.catch_all && (ACCESS_TYPES.has(e.event_type) || (e.event_type === 'web.webshell' && e.via === 'webshell' && e.http?.status < 400) || (e.event_type === 'web.exfil' && e.http?.status < 300));
 
 /**
  * Indicadores de comprometimento dentro de um comando: o IP ou dominio de onde
@@ -583,6 +613,7 @@ function buildCases(alerts) {
     const logins = [...new Set(evidence.flatMap((e) => [e.login_id, ...(e.login_ids ?? [])]).filter(Boolean))];
     // servidores externos citados nos comandos (de onde vem a ferramenta)
     const iocList = [...new Set(evidence.flatMap((e) => iocs(e.cmd)))].filter((v) => !ips.includes(v));
+    const accessIps = [...new Set(evidence.filter(provesAccess).map((e) => e.src_ip).filter(Boolean))];
     cases.push({
       title: lead.case_title ?? lead.title,
       severity: Object.keys(SEVERITY_RANK).find((k) => SEVERITY_RANK[k] === top),
@@ -593,7 +624,7 @@ function buildCases(alerts) {
       lead_alert: lead.id,
       stages,
       mitre: [...new Set(members.flatMap((m) => m.mitre))],
-      entities: { ips, users, hosts, logins, iocs: iocList },
+      entities: { ips, users, hosts, logins, iocs: iocList, access_ips: accessIps },
       evidence: evidence.slice(0, 80),
       headline: members.filter((m) => SEVERITY_RANK[m.severity] >= SEVERITY_RANK.media).map((m) => m.reason),
     });
@@ -615,6 +646,8 @@ function summarizeByRule(alerts) {
     if (!s) m.set(a.rule_id, (s = { rule_id: a.rule_id, title: a.title, severity: a.severity, category: a.category, alerts: 0, events: 0, entities: new Set(), first_ts: a.first_ts, last_ts: a.last_ts, in_cases: 0 }));
     s.alerts += 1;
     s.events += a.count;
+    // alerta rebaixado (pagina padrao) nao pode esconder um da mesma regra que valeu
+    if (SEVERITY_RANK[a.severity] > SEVERITY_RANK[s.severity]) s.severity = a.severity;
     s.entities.add(a.entity);
     if (a.first_ts < s.first_ts) s.first_ts = a.first_ts;
     if (a.last_ts > s.last_ts) s.last_ts = a.last_ts;
