@@ -22,12 +22,9 @@ import { randomBytes, createHash } from 'node:crypto';
 import { pipeline } from 'node:stream/promises';
 
 import { openSource } from './generic.js';
-import { createBurstSessionizer, createSignatureIndex } from './sessionize.js';
+import { createEngine } from './engine.js';
 import { buildIncidentContext, renderContextForPrompt, fontesDoPrompt } from './context.js';
-import { normalizeEvent, isSensitivePath, STAGES } from '../security/normalize.js';
-import { createActorIndex } from '../security/entities.js';
-import { createLoginTracker } from '../security/logins.js';
-import { createGuard, loadRules, ruleMeta } from '../security/guard.js';
+import { loadRules, ruleMeta } from '../security/guard.js';
 
 // regras carregadas uma vez; regra quebrada derruba a analise com a mensagem do
 // arquivo (melhor que detectar menos em silencio)
@@ -255,7 +252,7 @@ async function expandArchives(a) {
  * viram UMA linha do tempo, intercalada como aconteceu, sem carregar arquivo
  * inteiro na memoria e com uma espera por lote, nao por linha.
  */
-async function* mergeBatches(sources, size = 4096) {
+export async function* mergeBatches(sources, size = 4096) {
   const cur = sources.map(() => ({ batch: [], i: 0, done: false }));
   const fill = async (k) => {
     const c = cur[k];
@@ -317,8 +314,6 @@ async function* mergeBatches(sources, size = 4096) {
   if (out.length) yield out;
 }
 
-const NOT_SECURITY = new Set(['web', 'sistema', 'operacional', 'ruido']);
-
 const sourceKind = (k, format) => {
   if (format === 'csv') return 'csv';
   if (!k) return 'texto';
@@ -361,71 +356,22 @@ export async function run(a, { environment = {}, budgetTokens, silent = false } 
     const opened = [];
     for (const f of parseFiles) opened.push(await openSource(f.path));
 
-    const index = createSignatureIndex();
-    const actors = createActorIndex();
-    const logins = createLoginTracker();
-    const bursts = createBurstSessionizer();
-    const guard = createGuard(guardRules());
-    const totals = { lines: 0, records: 0, orphans: 0, bytes: prog.bytes, by_family: {}, by_stage: {}, by_type: {}, web_requests: 0, web_status: { '2xx': 0, '3xx': 0, '4xx': 0, '5xx': 0 }, injections: 0, with_tz: 0, synthetic_timestamps: 0 };
-    const notable = [];
-    const injections = [];
-    // "pagina padrao": tamanho de resposta 200 dado a caminhos que nao existem
-    // (/.env, /wp-login.php...). Tres caminhos assim com o MESMO tamanho = o site
-    // devolve a mesma pagina para tudo (SPA), e 200 deixa de provar execucao
-    const fallbackSizes = new Map(); // bytes → caminhos distintos
-    const kinds = new Map(); // arquivo → { syslog, web, outro }: rotulo da fonte na tela
-    let first = Infinity;
-    let last = -Infinity;
-    let n = 0;
-    let security = 0;
+    const engine = createEngine(guardRules());
     const refresh = () => {
+      const st = engine.stats();
       prog.lines = opened.reduce((s, o) => s + o.stats.lines, 0);
       prog.bytes_done = opened.reduce((s, o) => s + o.stats.bytes_read, 0);
-      prog.events = n;
+      prog.events = st.events;
       // contadores ao vivo: a tela mostra o funil enchendo enquanto le
-      prog.security_events = security;
-      prog.alerts = guard.count();
+      prog.security_events = st.security_events;
+      prog.alerts = st.alerts;
     };
 
     const stream = opened.length === 1 ? opened[0].batches : mergeBatches(opened.map((o) => o.batches));
+    let n = 0;
     for await (const batch of stream) for (const ev of batch) {
-      normalizeEvent(ev);
-      n += 1;
-      let k = kinds.get(ev.raw_ref.file);
-      if (!k) kinds.set(ev.raw_ref.file, (k = { syslog: 0, web: 0, outro: 0 }));
-      k[ev.kind] = (k[ev.kind] ?? 0) + 1;
-      if (ev.ts_ms < first) first = ev.ts_ms;
-      if (ev.ts_ms > last) last = ev.ts_ms;
-      if (ev.family) {
-        totals.by_family[ev.family] = (totals.by_family[ev.family] ?? 0) + 1;
-        if (!NOT_SECURITY.has(ev.family)) security += 1;
-      }
-      if (ev.stage) totals.by_stage[ev.stage] = (totals.by_stage[ev.stage] ?? 0) + 1;
-      if (ev.event_type) totals.by_type[ev.event_type] = (totals.by_type[ev.event_type] ?? 0) + 1;
-      if (ev.kind === 'web') {
-        totals.web_requests += 1;
-        const h = ev.http;
-        if (h.status >= 200 && h.status < 300 && h.bytes >= 200 && ev.event_type !== 'web.request' && ev.event_type !== 'web.crawler' && isSensitivePath(h.path)) {
-          let paths = fallbackSizes.get(h.bytes);
-          if (!paths && fallbackSizes.size < 2_000) fallbackSizes.set(h.bytes, (paths = new Set()));
-          if (paths && paths.size < 10) paths.add(h.path.split('?')[0]);
-        }
-      }
-      if (ev.injection) {
-        totals.injections += 1;
-        if (injections.length < 50) injections.push(ev);
-      }
-      // trafego web comum nao vira assinatura: e volume, nao sinal (a contagem
-      // por status fica em totals); o indice guarda o que interessa a seguranca
-      if (ev.event_type === 'web.request' || ev.event_type === 'web.crawler') totals.web_status[ev.http.status >= 500 ? '5xx' : ev.http.status >= 400 ? '4xx' : ev.http.status >= 300 ? '3xx' : '2xx'] += 1;
-      else index.feed(ev);
-      actors.feed(ev);
-      logins.feed(ev);
-      // a Guarda roda DEPOIS dos logins: o evento ja sabe a que sessao pertence
-      guard.feed(ev);
-      if (!ev.family || ev.family === 'operacional') bursts.feed(ev);
-      if (ev.level === 'err' && ev.family && ev.family !== 'operacional' && notable.length < 300) notable.push(ev);
-      if ((n & 2047) === 0) refresh();
+      engine.feed(ev);
+      if ((++n & 2047) === 0) refresh();
     }
     refresh();
     // arquivo vazio ou sem nada parecido com log: mensagem clara, nao painel vazio
@@ -433,49 +379,21 @@ export async function run(a, { environment = {}, budgetTokens, silent = false } 
     prog.stage = 'correlacionando';
 
     const sources = [];
+    const lines = { lines: 0, records: 0, orphans: 0, with_tz: 0, synthetic_timestamps: 0, bytes: prog.bytes };
     for (const o of opened) {
       const s = o.stats;
-      totals.lines += s.lines;
-      totals.records += s.records;
-      totals.orphans += s.orphans;
-      totals.with_tz += s.with_tz ?? 0;
-      totals.synthetic_timestamps += s.synthetic_timestamps ?? 0;
-      sources.push({ file: s.file, format: sourceKind(kinds.get(s.file), s.format), lines: s.lines, records: s.records, orphans: s.orphans, synthetic_timestamps: s.synthetic_timestamps ?? 0 });
+      lines.lines += s.lines;
+      lines.records += s.records;
+      lines.orphans += s.orphans;
+      lines.with_tz += s.with_tz ?? 0;
+      lines.synthetic_timestamps += s.synthetic_timestamps ?? 0;
+      sources.push({ file: s.file, format: sourceKind(engine.kinds.get(s.file), s.format), lines: s.lines, records: s.records, orphans: s.orphans, synthetic_timestamps: s.synthetic_timestamps ?? 0 });
       prog.files_done += 1;
     }
     for (const rec of Object.values(a.archives ?? {})) {
       if (rec.error) sources.push({ file: rec.from, format: 'zip', lines: 0, records: 0, orphans: 0, error: rec.error });
     }
-
-    const iso = (ms) => (Number.isFinite(ms) ? new Date(Math.floor(ms)).toISOString() : null);
-    // a Guarda fecha primeiro: IP com ACESSO provado num caso e invasor, mesmo
-    // sem nenhuma falha de senha (ex.: quem entra pela porta dos fundos criada
-    // antes). So estar no caso nao basta: robo que tentou e falhou nao "invadiu"
-    const catchAll = new Set([...fallbackSizes].filter(([, paths]) => paths.size >= 3).map(([bytes]) => bytes));
-    const g = guard.end({ catchAll });
-    const caseIps = new Set(g.cases.flatMap((c) => c.entities.access_ips ?? []));
-    const loginsRes = logins.end();
-    // as fases do caso incluem o que foi feito DENTRO das sessoes do invasor,
-    // nao so o que disparou regra (um "id" de reconhecimento e descoberta)
-    for (const c of g.cases) {
-      const extra = loginsRes.sessions.filter((s) => c.entities.logins.includes(s.id)).flatMap((s) => s.stages);
-      c.stages = STAGES.filter((st) => c.stages.includes(st) || extra.includes(st));
-    }
-    a.result = {
-      totals,
-      sources,
-      window: { from: iso(first), to: iso(last) },
-      groups: index.groups(),
-      actors: actors.result({ invaders: caseIps, catchAll }),
-      logins: loginsRes,
-      bursts: bursts.end(),
-      alerts: g.alerts,
-      cases: g.cases,
-      alerts_by_rule: g.by_rule,
-      alerts_dropped: g.dropped,
-      notable,
-      injections,
-    };
+    a.result = engine.result({ lines, sources, final: true });
     a.environment = { ...environment };
     rebuildContext(a, { budgetTokens });
     a.status = 'ready';
@@ -556,8 +474,9 @@ const describeWatch = (w) =>
 
 // ───────────────────────────────── consulta ──────────────────────────────────
 
+// 'live' = laboratorio ao vivo em andamento: a foto mais recente vale para consulta
 function requireReady(a) {
-  if (a.status !== 'ready') throw new Error(`Análise ainda não está pronta (status: ${a.status})`);
+  if (a.status !== 'ready' && !(a.status === 'live' && a.context)) throw new Error(`Análise ainda não está pronta (status: ${a.status})`);
 }
 
 /** Tudo que a tela precisa para o caso, num so pedido. Sem eventos crus em massa. */

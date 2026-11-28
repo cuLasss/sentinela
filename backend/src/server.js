@@ -18,6 +18,7 @@ import { collectMetrics, forgetSession } from './collect/metrics.js';
 import { buildBundle, renderForPrompt } from './reduce/bundle.js';
 import { streamAnalysis, catalog, DEFAULT_PROVIDER } from './ai/analyst.js';
 import { mountAnalysisRoutes, PUBLIC_DEMO } from './routes/analysis.js';
+import { mountLiveRoutes } from './routes/live.js';
 import { startJanitor } from './pipeline/analysis.js';
 import { mountSessionReportRoutes } from './routes/session-report.js';
 import { mountProfileRoutes } from './routes/profiles.js';
@@ -86,6 +87,9 @@ app.post('/api/analysis', limitAnalise);
 app.post('/api/analysis/demo', limitAnalise);
 app.post('/api/analysis/:id/report', limit('relatorio', 30, 600_000));
 app.post('/api/analysis/:id/chat', limit('chat', 60, 600_000));
+// laboratorio ao vivo: cada um ocupa a maquina por um minuto; controles sao leves
+app.post('/api/lab', limit('laboratorio', 12, 600_000));
+app.post('/api/lab/:id/controle', limit('controle', 300, 600_000));
 app.use(express.json({ limit: '2mb' }));
 
 // Demonstracao publica: a coleta via SSH conectaria ESTE servidor a maquinas de
@@ -441,6 +445,7 @@ function parseWindow(body = {}) {
 
 // analise de incidente por arquivo, pasta ou cenario de demonstracao
 mountAnalysisRoutes(app);
+mountLiveRoutes(app);
 // coleta ao vivo via SSH (sem agente) e relatorio da janela coletada
 mountSessionReportRoutes(app);
 mountProfileRoutes(app);

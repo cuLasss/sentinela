@@ -136,6 +136,12 @@ export function createBurstSessionizer({ gapMs = 5 * 60_000, maxBursts = 2000 } 
       close();
       return { sessions, outside, overflow };
     },
+    /** Foto sem fechar nada: a rajada em curso entra como copia finalizada. */
+    snapshot() {
+      if (!current) return { sessions: [...sessions], outside, overflow };
+      const copy = finalize({ ...current, files: new Set(current.files), programs: new Set(current.programs), kept: [...current.kept], _ring: [] });
+      return { sessions: [...sessions, copy], outside, overflow };
+    },
   };
 }
 

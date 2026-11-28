@@ -193,6 +193,8 @@ export function createActorIndex({ maxActors = 200_000 } = {}) {
       const byRole = { invasor: 0, atacante: 0, ruido: 0, crawler: 0, legitimo: 0, normal: 0 };
       for (const a of actors.values()) {
         // "200" do web shell com o tamanho da pagina padrao do site nao prova execucao
+        // (recalculado a cada chamada: no ao vivo, a pagina padrao pode surgir depois)
+        a.web.webshell_real = null;
         if (a.web.webshell_sizes && catchAll.size) {
           let fake = 0;
           for (const [bytes, count] of a.web.webshell_sizes) if (catchAll.has(bytes)) fake += count;

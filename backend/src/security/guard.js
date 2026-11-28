@@ -306,6 +306,7 @@ export function createGuard(rules = loadRules()) {
   const dispatch = new Map();
   const generic = [];
   let dropped = 0;
+  let high = 0; // alertas altos/criticos ja levantados (o ao vivo freia neles)
   let seq = 0;
 
   for (const r of rules) {
@@ -367,6 +368,7 @@ export function createGuard(rules = loadRules()) {
       vars: { ...vars },
     };
     alerts.push(a);
+    if (SEVERITY_RANK[rule.severity] >= SEVERITY_RANK.alta) high += 1;
     open.set(okey, a);
     return a;
   }
@@ -446,6 +448,7 @@ export function createGuard(rules = loadRules()) {
   return {
     rules,
     count: () => alerts.length,
+    countHigh: () => high,
     feed(ev) {
       const typed = ev.event_type ? dispatch.get(ev.event_type) : null;
       if (typed) for (const r of typed) evaluate(r, ev);
