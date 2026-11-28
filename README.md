@@ -219,11 +219,13 @@ Os testes cobrem:
 
 ## Origem do código
 
-O motor de redução de contexto e o relatório auditado nasceram no nosso projeto de código aberto [`hackathon-reply-ofc`](https://github.com/Breno-Duarte23/hackathon-reply-ofc), público desde agosto de 2026. Ele foi importado sem o histórico original (commit inicial deste repositório, item 6.2 do regulamento). Toda a camada de segurança foi construída aqui durante o Hack Brasil: o normalizador, a Guarda, os casos, o relatório por regras, a interface e o deploy.
+O motor de redução de contexto e o relatório auditado nasceram no nosso projeto de código aberto [`hackathon-reply-ofc`](https://github.com/Breno-Duarte23/hackathon-reply-ofc), público desde agosto de 2026. Ele foi importado sem o histórico original (commit inicial deste repositório, item 6.2 do regulamento). O código de origem é de autoria de integrantes deste mesmo time. Toda a camada de segurança foi construída aqui durante o Hack Brasil (78% das linhas atuais): o normalizador, a Guarda, os casos, o relatório por regras, o laboratório e o modo vigia, a interface e o deploy.
 
 ## Time
 
-**Error 404** — Hack Brasil 2026.
+**Error 404** — Hack Brasil 2026, Trilha 06 (Cibersegurança).
+
+Lucas Martin da Silva · Matheus Maia · Breno André · Ronaldo Crojan
 
 ## Licença
 
