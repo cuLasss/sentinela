@@ -68,6 +68,11 @@ const TS_PATTERNS = [
     ms: (m) => Date.UTC(+m[3], MONTHS[m[2].toLowerCase()] ?? 0, +m[1], +m[4], +m[5], +m[6]) - offsetMs(m[7]),
     tz: (m) => Boolean(m[7]),
   },
+  { // nginx error log: 2026/11/27 04:47:19
+    re: /(\d{4})\/(\d{2})\/(\d{2}) (\d{2}):(\d{2}):(\d{2})/,
+    ms: (m) => Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]),
+    tz: () => false,
+  },
   { // dd/MM/yyyy HH:mm:ss(.ffff)
     re: /(\d{2})\/(\d{2})\/(\d{4})[ T](\d{2}):(\d{2}):(\d{2})(?:[.,](\d{1,7}))?/,
     ms: (m) => Date.UTC(+m[3], +m[2] - 1, +m[1], +m[4], +m[5], +m[6]) + frac(m[7]),

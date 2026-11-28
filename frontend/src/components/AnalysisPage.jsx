@@ -110,10 +110,10 @@ export default function AnalysisPage({ id, config, onHome, notify, onTitle }) {
           if (!stop) setOv(o);
           return;
         }
-        if (cur.status === 'error') return setErr(cur.error ?? 'A análise falhou.');
+        if (cur.status === 'error') return setErr({ kind: 'falha', message: cur.error ?? 'A análise falhou' });
         timer = setTimeout(tick, ACTIVE.has(cur.status) ? 350 : 1000);
       } catch (e) {
-        if (!stop) setErr(e.message);
+        if (!stop) setErr({ kind: 'perdida', message: e.message });
       }
     };
     tick();
@@ -128,11 +128,14 @@ export default function AnalysisPage({ id, config, onHome, notify, onTitle }) {
     return (
       <div className="container page">
         <div className="card">
-          <Empty icon="info" title="Não foi possível abrir esta análise">
-            {err}. Análises ficam só na memória do servidor e expiram depois de um tempo sem uso.
+          <Empty icon="info" title={err.kind === 'falha' ? 'A análise não pôde ser concluída' : 'Não foi possível abrir esta análise'}>
+            {err.message}.{' '}
+            {err.kind === 'falha'
+              ? 'Confira se os arquivos são logs de texto (auth.log, syslog, access.log, .csv ou um .zip com eles).'
+              : 'Análises ficam só na memória do servidor e expiram depois de um tempo sem uso.'}
             <div style={{ marginTop: 14 }}>
               <button type="button" className="btn btn-primary" onClick={onHome}>
-                <Icon name="back" /> Voltar ao início
+                <Icon name="back" /> {err.kind === 'falha' ? 'Tentar outros arquivos' : 'Voltar ao início'}
               </button>
             </div>
           </Empty>

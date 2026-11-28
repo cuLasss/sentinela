@@ -21,7 +21,7 @@ Todo servidor exposto na internet é atacado o tempo todo: robôs testam senhas 
 
 ## A solução
 
-O Sentinela lê os logs (upload, pasta do servidor ou coleta SSH sem agente), **detecta o ataque com regras abertas**, reconstrói a cadeia do que aconteceu e entrega um **relatório de incidente em que cada afirmação aponta para a linha crua de origem**, com IA ou sem ela.
+O Sentinela lê os logs do servidor (arquivos ou um `.zip` enviados pela tela ou, na versão instalada, uma pasta do próprio servidor), **detecta o ataque com regras abertas**, reconstrói a cadeia do que aconteceu e entrega um **relatório de incidente em que cada afirmação aponta para a linha crua de origem**, com IA ou sem ela.
 
 No cenário de demonstração (3 dias de um e-commerce fictício, 100% sintético):
 

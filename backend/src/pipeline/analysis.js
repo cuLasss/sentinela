@@ -416,6 +416,8 @@ export async function run(a, { environment = {}, budgetTokens, silent = false } 
       if ((n & 2047) === 0) refresh();
     }
     refresh();
+    // arquivo vazio ou sem nada parecido com log: mensagem clara, nao painel vazio
+    if (n === 0) throw new Error('Nenhuma linha de log foi reconhecida nos arquivos enviados');
     prog.stage = 'correlacionando';
 
     const sources = [];

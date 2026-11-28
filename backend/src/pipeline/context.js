@@ -67,20 +67,23 @@ export function assess({ actors, logins, bursts, alerts = [], cases = [] }) {
     }
     if (invasores.length) why.push(`${invasores.length} ${invasores.length > 1 ? 'atores obtiveram' : 'ator obteve'} acesso depois de tentativas sistemáticas`);
     if (suspicious.length) why.push(`${suspicious.length} ${suspicious.length > 1 ? 'sessões' : 'sessão'} de login com comandos suspeitos (fases: ${[...stages].map((s) => STAGE_LABEL[s] ?? s).join(', ')})`);
-  } else if (suspicious.length) {
+  } else if (suspicious.length || cases.length) {
+    // caso aberto pela Guarda (alerta alto) sem acesso comprovado: suspeito,
+    // nunca "operacional" — o alerta existe e precisa de olhar humano
     verdict = 'atividade_suspeita';
-    severity = [...stages].some((s) => severeStages.has(s)) ? 'alta' : 'media';
-    why.push(`${suspicious.length} sessão(ões) de login com comandos suspeitos, sem tentativa prévia de força bruta registrada`);
+    severity = [...stages].some((s) => severeStages.has(s)) || cases.length ? 'alta' : 'media';
+    if (cases.length) why.push(`${cases[0].title}${cases.length > 1 ? ` (e mais ${cases.length - 1})` : ''}: a Guarda abriu um caso, sem acesso comprovado.`);
+    if (suspicious.length) why.push(`${suspicious.length} ${suspicious.length > 1 ? 'sessões' : 'sessão'} de login com comandos suspeitos, sem tentativa prévia de força bruta registrada`);
   } else if (atacantes.length) {
     verdict = 'tentativa_sem_sucesso';
     severity = 'media';
-    why.push(`${atacantes.length} ator(es) atacando de forma sistemática, nenhum com acesso obtido`);
+    why.push(`${atacantes.length} ${atacantes.length > 1 ? 'IPs atacaram' : 'IP atacou'} de forma sistemática, sem conseguir acesso.`);
   } else if (burstErrors.length) {
     verdict = 'problema_operacional';
     severity = burstErrors.some((b) => b.severity === 'alta') ? 'alta' : 'media';
-    why.push(`${burstErrors.length} rajada(s) de erro sem sinal de ataque`);
+    why.push(`${burstErrors.length > 1 ? `${burstErrors.length} rajadas` : 'Uma rajada'} de erros sem sinal de ataque: hipótese operacional (deploy, serviço fora do ar).`);
   } else {
-    why.push('nenhum ator com tentativa sistemática, nenhum comando suspeito, nenhuma rajada de erro');
+    why.push('Nenhum ataque sistemático, comando suspeito ou rajada de erros nos logs enviados.');
   }
   return { verdict, severity, why };
 }
