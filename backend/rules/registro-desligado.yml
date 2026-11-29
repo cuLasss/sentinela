@@ -1,0 +1,23 @@
+title: Registro do sistema desligado
+id: registro-desligado
+status: stable
+description: >
+  O rsyslog, o syslog-ng ou o journald foi parado, desabilitado ou morto. Tudo o
+  que acontecer depois deixa de ir para o log: quem desliga o registro está
+  preparando o passo que não quer deixar rastro. Reiniciar o serviço (restart,
+  reload) é rotina e não conta.
+case_title: Registro do sistema desligado
+level: high
+# numa sessao por chave de um IP sem sinal de ataque: manutencao do admin
+teto_sessao_por_chave: medium
+stage: evasao
+tags: [attack.defense_evasion, attack.t1562.006]
+detection:
+  parado:
+    event_type: defense.logging_off
+group-by: [host, user]
+summary: "{user} desligou o registro do sistema em {host}: {cmd}"
+falsepositives:
+  - Manutenção planejada do serviço de log (deveria haver janela de mudança registrada)
+response:
+  - Religar o serviço e usar a cópia centralizada do log para o período em que ficou desligado

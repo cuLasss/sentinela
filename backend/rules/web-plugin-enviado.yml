@@ -6,6 +6,7 @@ description: >
   (update.php?action=upload-plugin). O administrador faz isso às vezes; o invasor
   que entrou no painel faz para instalar um web shell. Sozinho, fica na fila.
 level: medium
+teto_dono_do_painel: low
 stage: persistencia
 tags: [attack.persistence, attack.t1505.003]
 detection:

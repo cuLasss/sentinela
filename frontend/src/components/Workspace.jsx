@@ -12,9 +12,11 @@ import EvidenceDrawer from './EvidenceDrawer.jsx';
 import KeyModal from './KeyModal.jsx';
 
 function Funnel({ f }) {
+  // "eventos de seguranca" sao os do sistema (SSH, sudo, cron...); ataque pelo site
+  // aparece ao lado, para nao parecer "0 eventos" num caso so de web
   const steps = [
     { v: f.lines, label: 'linhas de log' },
-    { v: f.security_events, label: 'eventos de segurança' },
+    { v: f.security_events, label: f.web_attacks ? `eventos de segurança (+ ${n(f.web_attacks)} ataque${f.web_attacks === 1 ? '' : 's'} pelo site)` : 'eventos de segurança' },
     { v: f.alerts, label: 'alertas da Guarda' },
     { v: f.cases, label: f.cases === 1 ? 'caso aberto' : 'casos abertos', hit: f.cases > 0 },
   ];

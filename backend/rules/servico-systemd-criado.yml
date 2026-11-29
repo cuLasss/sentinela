@@ -1,0 +1,30 @@
+title: Serviço novo do systemd criado e habilitado
+id: servico-systemd-criado
+status: stable
+description: >
+  Uma unidade nova foi gravada em /etc/systemd/system (ou na pasta do usuário) e,
+  logo depois, a mesma conta rodou "systemctl enable". O serviço volta sozinho a
+  cada boot: é persistência. O administrador faz isso ao instalar a própria
+  aplicação; o invasor faz com um nome que parece do sistema (dbus-helper,
+  kworker). Um "systemctl enable nginx" sozinho não conta.
+level: high
+# numa sessao por chave, de um IP sem nenhum sinal de ataque: rotina de admin
+teto_sessao_por_chave: medium
+stage: persistencia
+tags: [attack.persistence, attack.t1543.002]
+detection:
+  unidade:
+    event_type: persistence.systemd_unit
+  habilitar:
+    event_type: persistence.service_enable
+correlation:
+  type: temporal_ordered
+  rules: [unidade, habilitar]
+  group-by: [host, user]
+  timespan: 1h
+summary: "{user} criou um serviço no systemd e o habilitou {gap} depois em {host}: {cmd}"
+falsepositives:
+  - Administrador instalando a própria aplicação como serviço (confira o nome e o ExecStart)
+response:
+  - Ler a unidade (systemctl cat <nome>) e ver o que o ExecStart executa
+  - Desabilitar e parar o serviço se ninguém da equipe o reconhecer, guardando o arquivo para perícia

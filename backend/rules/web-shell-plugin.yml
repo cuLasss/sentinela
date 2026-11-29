@@ -11,6 +11,9 @@ case_title: Invasão pelo site (plugin com web shell)
 # prova junto com outra prova do caso (login no painel depois de forca bruta)
 prova_acesso: com_outro
 level: high
+# quem enviou e quem mandou o POST e o dono do painel (entrou sem errar senha,
+# navegou no admin, nada hostil no lote): provavel plugin legitimo
+teto_dono_do_painel: low
 stage: persistencia
 tags: [attack.persistence, attack.t1505.003]
 detection:

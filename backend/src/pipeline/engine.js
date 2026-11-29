@@ -19,6 +19,7 @@ import { createLoginTracker } from '../security/logins.js';
 import { createGuard, OFFICE } from '../security/guard.js';
 
 const NOT_SECURITY = new Set(['web', 'sistema', 'operacional', 'ruido']);
+const WEB_ATTACK_TYPES = new Set(['web.attack', 'web.webshell', 'web.scan', 'web.exfil']);
 const iso = (ms) => (Number.isFinite(ms) ? new Date(Math.floor(ms)).toISOString() : null);
 // login por chave: a senha adivinhada por robo nao abre esse tipo de sessao
 const KEY_METHODS = new Set(['publickey', 'hostbased', 'gssapi-with-mic']);
@@ -36,6 +37,52 @@ const PLUGIN_ROUTE_RE = /\/wp-content\/(?:plugins|themes)\//i;
 const fmtB = (b) => `${b.toLocaleString('pt-BR')} bytes`;
 const MB = 1_048_576;
 const fmtBig = (b) => (b >= MB ? `${(b / MB).toFixed(1).replace('.', ',')} MB` : fmtB(b));
+
+// ───────────────────── sessao com ato que admin nao faz ─────────────────────
+// Login por chave de IP limpo costuma ser o admin (teto_sessao_por_chave). Mas
+// tres coisas nenhum admin faz: apagar do log o IP ou as linhas de login da
+// propria sessao, ler o /etc/shadow e logo baixar ou rodar algo, e deixar um
+// binario escondido ou com SUID numa pasta temporaria. Com elas a sessao perde
+// o teto e, no caso, o IP dela e o acesso do invasor
+const LOGIN_LINE_RE = /\b(?:Accepted|session opened|publickey|sshd)\b/i;
+const SED_LOGIN_RE = /\/[^/\s]*(?:Accepted|session opened|publickey|sshd)[^/]*\/d/i;
+const SHADOW_RE = /\/etc\/g?shadow\b/i;
+const RUN_TYPES = new Set(['exec.download', 'exec.tmp_binary', 'exec.reverse_shell', 'privesc.suid_shell']);
+// arquivo ou pasta com ponto na frente dentro de /tmp, /var/tmp ou /dev/shm
+const HIDDEN_TMP_RE = /\/(?:tmp|var\/tmp|dev\/shm)\/(?:[^\s/]+\/)*\.[\w.-]+/i;
+
+/** O comando de log apaga o rastro desta sessao? Devolve o que ele apaga (ou null). */
+function erasesOwnTrail(cmd, s) {
+  // "203\.0\.113\.77" no sed e o mesmo IP
+  const c = String(cmd ?? '').replace(/\\/g, '');
+  if (s.ip && c.includes(s.ip)) return `o IP ${s.ip} desta sessão`;
+  // sed '/Accepted/d', grep -v sshd > auth.log: as linhas de login
+  if (/\bsed\b/.test(c) ? SED_LOGIN_RE.test(c) : LOGIN_LINE_RE.test(c)) return 'as linhas de login do sshd';
+  return null;
+}
+
+/** Motivos de a sessao nao ser rotina de admin (vazio = nenhum). Marca o comando que apaga o proprio rastro. */
+export function hostileOf(s) {
+  const why = [];
+  const add = (w) => why.includes(w) || why.push(w);
+  let shadow = false;
+  for (const c of s.commands) {
+    // comando de duas sessoes abertas ao mesmo tempo nao acusa nenhuma delas
+    if (c.ambiguous_login) continue;
+    const t = c.event_type;
+    if (t === 'defense.log_tamper') {
+      const own = erasesOwnTrail(c.cmd, s);
+      if (own) {
+        c.self_erase = own;
+        add('apagou_o_proprio_rastro');
+      }
+    }
+    if (t === 'cred.file_read' && SHADOW_RE.test(c.cmd ?? '')) shadow = true;
+    else if (shadow && RUN_TYPES.has(t)) add('leu_shadow_e_baixou');
+    if (t === 'privesc.suid_shell' || ((t === 'exec.tmp_binary' || t === 'exec.download') && HIDDEN_TMP_RE.test(c.cmd ?? ''))) add('binario_oculto_ou_suid');
+  }
+  return why;
+}
 
 export function createShellProof() {
   const routes = new Map(); // rota do script → referencia (sem comando) e comandos
@@ -162,7 +209,9 @@ export function createEngine(rules) {
   const logins = createLoginTracker();
   const bursts = createBurstSessionizer();
   const guard = createGuard(rules);
-  const counts = { by_family: {}, by_stage: {}, by_type: {}, web_requests: 0, web_status: { '2xx': 0, '3xx': 0, '4xx': 0, '5xx': 0 }, injections: 0 };
+  // web_attacks: requisicoes com padrao de ataque, web shell ou varredura (o site
+  // mostra a parte: security_events segue so os eventos fora da familia web)
+  const counts = { by_family: {}, by_stage: {}, by_type: {}, web_requests: 0, web_attacks: 0, web_status: { '2xx': 0, '3xx': 0, '4xx': 0, '5xx': 0 }, injections: 0 };
   const notable = [];
   const injections = [];
   // "pagina padrao": tamanho de resposta 200 dado a caminhos que nao existem
@@ -192,6 +241,7 @@ export function createEngine(rules) {
     if (ev.event_type) counts.by_type[ev.event_type] = (counts.by_type[ev.event_type] ?? 0) + 1;
     if (ev.kind === 'web') {
       counts.web_requests += 1;
+      if (WEB_ATTACK_TYPES.has(ev.event_type) || (ev.event_type === 'llm.prompt_injection' && WEB_ATTACK_TYPES.has(ev.prior_type))) counts.web_attacks += 1;
       const h = ev.http;
       if (h.status >= 200 && h.status < 300 && h.bytes >= 200 && ev.event_type !== 'web.request' && ev.event_type !== 'web.crawler' && isSensitivePath(h.path)) {
         let paths = fallbackSizes.get(h.bytes);
@@ -231,7 +281,8 @@ export function createEngine(rules) {
     // achar ali sobe no maximo ate o teto da regra (rotina de administrador)
     const cleanLogins = new Set();
     for (const s of loginsRes.sessions) {
-      s.clean = KEY_METHODS.has(s.method) && Boolean(s.ip) && actors.quiet(s.ip);
+      s.hostile = hostileOf(s);
+      s.clean = KEY_METHODS.has(s.method) && Boolean(s.ip) && actors.quiet(s.ip) && !s.hostile.length;
       if (s.clean) cleanLogins.add(s.id);
     }
     // sessao com comando suspeito: pos-invasao, o que confirma a forca bruta de
@@ -250,7 +301,11 @@ export function createEngine(rules) {
       const list = okBy.get(`${ip}|${user}`) ?? [];
       return !list.includes(-Infinity) && list.some((t) => t >= after && t - after <= OFFICE.withinMs);
     };
-    const g = guard.end({ catchAll, cleanLogins, busyLogins, browsed: actors.browsed, shells, successOf, exploits: shellProof.abnormal(catchAll) });
+    const g = guard.end({ catchAll, cleanLogins, busyLogins, browsed: actors.browsed, shells, successOf, exploits: shellProof.abnormal(catchAll), panelOwner: actors.panelOwner });
+    const byId = new Map(g.alerts.map((al) => [al.id, al]));
+    // IP de sessao que so entrou no caso por comando ambiguo ou pelo nome da conta:
+    // suspeito (confirme com o dono), nunca invasor nem bloqueio automatico
+    const loose = new Map();
     // as fases do caso incluem o que foi feito DENTRO das sessoes do invasor,
     // nao so o que disparou regra (um "id" de reconhecimento e descoberta)
     for (const c of g.cases) {
@@ -261,15 +316,29 @@ export function createEngine(rules) {
       // linha com IP nos alertas (login por CHAVE e o resto por sudo). Caso
       // critico com comando suspeito dentro da sessao: aquele login foi o acesso
       // do invasor — o IP vira invasor, entra no bloqueio e na contencao
+      const members = c.alerts.map((id) => byId.get(id)).filter(Boolean);
+      // a sessao esta no caso por uma linha so dela, num alerta do nucleo do caso
+      const firm = (s) => members.some((m) => !m.linked_by_account && m.evidence.some((e) => e.login_id === s.id || (e.login_ids?.includes(s.id) && !e.ambiguous_login)));
       for (const s of sessions) {
         if (!s.ip) continue;
+        if (!firm(s)) {
+          if (c.entities.ips.includes(s.ip) || c.entities.access_ips?.includes(s.ip)) continue;
+          c.entities.ambiguous_ips ??= [];
+          if (!c.entities.ambiguous_ips.includes(s.ip)) c.entities.ambiguous_ips.push(s.ip);
+          const how = s.ambiguous ? `os comandos da conta ${s.user} caíram em duas sessões abertas ao mesmo tempo (a dele e a de outro IP)` : `a sessão só se liga ao caso pelo nome da conta ${s.user}`;
+          if (!loose.has(s.ip)) loose.set(s.ip, `${s.ip} entrou como ${s.user} e ${how}: não dá para dizer quem rodou o quê — confirme com o dono da conta antes de bloquear`);
+          continue;
+        }
         if (!c.entities.ips.includes(s.ip)) c.entities.ips.push(s.ip);
-        if (c.severity === 'critica' && s.suspicious > 0) {
+        // caso critico, ou sessao com ato que admin nao faz (hostileOf)
+        if ((c.severity === 'critica' || s.hostile.length) && s.suspicious > 0) {
           c.entities.access_ips ??= [];
           if (!c.entities.access_ips.includes(s.ip)) c.entities.access_ips.push(s.ip);
         }
       }
     }
+    // o IP com acesso provado em algum caso continua invasor
+    for (const c of g.cases) for (const ip of c.entities.access_ips ?? []) loose.delete(ip);
     const caseIps = new Set(g.cases.flatMap((c) => c.entities.access_ips ?? []));
     return {
       totals: {
@@ -286,7 +355,7 @@ export function createEngine(rules) {
       sources,
       window: { from: iso(first), to: iso(last) },
       groups: index.groups(),
-      actors: actors.result({ invaders: caseIps, suspects: new Set(g.suspects), catchAll, shellIps: shells.ips }),
+      actors: actors.result({ invaders: caseIps, suspects: new Set([...g.suspects, ...loose.keys()]), catchAll, shellIps: shells.ips, suspectWhy: loose }),
       logins: loginsRes,
       bursts: final ? bursts.end() : bursts.snapshot(),
       alerts: g.alerts,

@@ -1,0 +1,22 @@
+title: Biblioteca forçada em todo programa (ld.so.preload)
+id: ld-so-preload
+status: stable
+description: >
+  Alguém gravou no /etc/ld.so.preload. Toda biblioteca listada ali é carregada
+  em todo programa do servidor, inclusive no ps, no ls e no sshd: é o jeito
+  clássico de um rootkit esconder processos e arquivos ou roubar senhas.
+  Servidor comum deixa esse arquivo vazio ou nem o tem.
+case_title: Rootkit de usuário (ld.so.preload)
+level: high
+stage: persistencia
+tags: [attack.persistence, attack.t1574.006, attack.defense_evasion]
+detection:
+  preload:
+    event_type: persistence.ld_preload
+group-by: [host, user]
+summary: "{user} gravou no /etc/ld.so.preload em {host}: {cmd}"
+falsepositives:
+  - Ferramenta de diagnóstico de memória instalada de propósito (raro em produção)
+response:
+  - Ver o conteúdo do /etc/ld.so.preload e copiar a biblioteca citada para perícia antes de apagar
+  - Não confiar no ps, ls e netstat da própria máquina: use um sistema de resgate ou binários estáticos

@@ -88,7 +88,7 @@ No laboratório, em velocidade automática, a latência é medida da linha chega
 | **A IA não muda o veredito** | Quem detecta são as regras; a IA, se ligada, só escreve o relatório. E log é dado hostil: o modelo recebe o contexto isolado e marcado como dado não confiável, com a ordem de nunca seguir o que vem dele. Os recados para a IA que o Sentinela reconhece (*prompt injection* em português, inglês e espanhol) viram **achado de segurança**; um recado novo pode passar sem alerta, mas não muda o veredito. |
 | **Funciona sem IA** | A Guarda detecta, correlaciona e **monta o relatório completo pelas regras**, com os mesmos nove cabeçalhos, as mesmas citações e a mesma auditoria. Se a IA cair no meio (cota, rede) ou errar uma citação, o Sentinela cai para o relatório por regras e explica o motivo. |
 | **Sua chave, seus dados (BYOK)** | IA opcional com a chave do próprio usuário: Anthropic (Claude), Gemini, Groq, OpenRouter, Ollama local ou qualquer endpoint compatível. A chave vive só na memória da análise, e o provedor recebe o contexto reduzido do caso (nos cenários de demonstração, cerca de 150 linhas citáveis e os números agregados, uns 12 mil tokens), não os arquivos inteiros. |
-| **Regras abertas** | A detecção é feita por 39 regras em YAML no estilo Sigma, que qualquer pessoa lê e altera. "Incidente confirmado" só sai de um caso aberto por elas, com prova (acesso do invasor comprovado, conta com UID 0, shell reverso); o papel de cada IP (invasor, acesso suspeito, atacante) segue os mesmos limiares das regras, em código aberto. |
+| **Regras abertas** | A detecção é feita por 43 regras em YAML no estilo Sigma, que qualquer pessoa lê e altera. "Incidente confirmado" só sai de um caso aberto por elas, com prova (acesso do invasor comprovado, conta com UID 0, shell reverso); o papel de cada IP (invasor, acesso suspeito, atacante) segue os mesmos limiares das regras, em código aberto. |
 
 ## Como funciona
 
@@ -120,7 +120,7 @@ flowchart LR
 | Motor | [`pipeline/engine.js`](backend/src/pipeline/engine.js) | Um motor só para o upload, o laboratório e o vigia: alimentado evento a evento, com "fotos" do resultado que não destroem o estado. |
 | Ao vivo | [`live/`](backend/src/live) | Laboratório (relógio acelerado com câmera lenta automática), modo vigia (seguidor de logs com rotação e journald) e aviso por história. |
 
-**Escala:** 1.019.026 linhas (230 MB) são analisadas em cerca de 16 segundos (medido na VM ARM da demonstração: 65 mil linhas por segundo), com pico de ~550 MB de memória. A versão rápida do cenário (53 mil linhas) leva ~2 segundos.
+**Escala:** 1.019.026 linhas (230 MB) são analisadas em 16 a 20 segundos (medido na VM ARM da demonstração; o recorde é de 65 mil linhas por segundo), com pico de ~550 MB de memória. A versão rápida do cenário (53 mil linhas) leva ~2 segundos.
 
 ## Rodar localmente
 
@@ -199,7 +199,7 @@ node backend/scripts/validar.mjs Linux_2k.log
 ## Testes
 
 ```bash
-cd backend && npm test    # 116 testes
+cd backend && npm test    # 128 testes
 ```
 
 Os testes cobrem:
@@ -224,7 +224,7 @@ Os testes cobrem:
 O motor de redução de contexto e o relatório auditado nasceram no nosso projeto de código aberto [`hackathon-reply-ofc`](https://github.com/Breno-Duarte23/hackathon-reply-ofc), público desde agosto de 2026, no repositório do Breno André Duarte, integrante deste time. Ele foi importado sem o histórico original (commit inicial deste repositório, item 6.2 do regulamento).
 
 - **Veio de lá:** o motor que lê milhões de linhas em streaming, a classificação básica dos eventos do sshd, a auditoria das citações e o isolamento do log no prompt da IA.
-- **Foi construído aqui, durante o Hack Brasil (81% das linhas atuais):** o normalizador de segurança, as 39 regras da Guarda, a correlação em casos, o relatório por regras, o laboratório, o modo vigia, o "Conter agora", a interface e o deploy.
+- **Foi construído aqui, durante o Hack Brasil (81% das linhas atuais):** o normalizador de segurança, as 43 regras da Guarda, a correlação em casos, o relatório por regras, o laboratório, o modo vigia, o "Conter agora", a interface e o deploy.
 
 ## Time
 

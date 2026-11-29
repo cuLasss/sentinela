@@ -28,7 +28,10 @@
  *   prova_acesso: sempre | com_outro (o login do alerta prova a invasao) |
  *                suspeita (o IP do login vira "suspeito", sem confirmar nada)
  *   teto_sessao_por_chave: nivel maximo quando tudo aconteceu numa sessao por
- *                chave, de um IP sem nenhum sinal de ataque (rotina de admin)
+ *                chave, de um IP sem nenhum sinal de ataque (rotina de admin);
+ *                nao vale se a sessao fez o que admin nao faz (ver hostileOf no motor)
+ *   teto_dono_do_painel: nivel maximo quando todo IP do alerta entrou no painel
+ *                do site sem errar senha e nao fez nada hostil (plugin do dono)
  *   falsepositives, response
  *
  * Nivel critical e PROVA: so regra que confirma o incidente sozinha (acesso do
@@ -337,6 +340,8 @@ export function compileRule(doc, source = 'regra') {
     humanCap: capOf(doc, where, 'teto_sem_sinal_de_robo'),
     // IP que tambem navegou no site como gente: cai para este nivel
     browseCap: capOf(doc, where, 'teto_se_navegou'),
+    // o dono do painel (entrou sem errar senha, navegou no admin, nada hostil): cai para este nivel
+    ownerCap: capOf(doc, where, 'teto_dono_do_painel'),
     falsepositives: doc.falsepositives ?? [],
     response: doc.response ?? [],
     window: correlation?.window ?? parseDuration(doc.dedup ?? '30m', `${where}.dedup`),
@@ -627,10 +632,10 @@ export function createGuard(rules = loadRules()) {
      * devolve com 200 para qualquer caminho, como um SPA). Alerta que so se
      * sustenta num 200 desse tamanho nao prova execucao e cai para baixa.
      */
-    end({ catchAll = new Set(), cleanLogins = null, busyLogins = null, browsed = null, shells = null, successOf = null, exploits = null } = {}) {
-      const suppressed = alerts.map(finalizeAlert).map((al) => raiseAbnormal(requireExecution(suppressCatchAll(al, catchAll), shells), exploits));
+    end({ catchAll = new Set(), cleanLogins = null, busyLogins = null, browsed = null, shells = null, successOf = null, exploits = null, panelOwner = null } = {}) {
+      const suppressed = alerts.map(finalizeAlert).map((al) => capSearch(raiseAbnormal(requireExecution(suppressCatchAll(al, catchAll), shells), exploits)));
       const capped = cleanLogins ? capCleanSessions(suppressed, cleanLogins) : suppressed;
-      const finalized = capBrowsing(capHumanBursts(capped, busyLogins, successOf), browsed);
+      const finalized = capPanelOwner(capBrowsing(capHumanBursts(capped, busyLogins, successOf), browsed), panelOwner).map(raiseSelfErase);
       return { alerts: finalized, cases: buildCases(finalized), by_rule: summarizeByRule(finalized), dropped, catch_all: [...catchAll], suspects: suspectIps(finalized) };
     },
   };
@@ -695,6 +700,7 @@ function finalizeAlert(a) {
     cap: r.cap,
     human_cap: r.humanCap,
     browse_cap: r.browseCap,
+    owner_cap: r.ownerCap,
     burst: a.vars.burst ?? null,
   };
 }
@@ -787,6 +793,39 @@ function capCleanSessions(alerts, clean) {
   });
 }
 
+// ─────────────────────── dono do painel instalando plugin ─────────────────────
+// Entrou no painel sem errar senha, navegou no admin como gente e nao fez nada
+// hostil no lote: o plugin enviado e o POST no script dele sao o dono trabalhando.
+// Fica auditavel (baixa), sem caso. Quem adivinhou a senha nao passa (errou antes)
+function capPanelOwner(alerts, owner) {
+  if (!owner) return alerts;
+  return alerts.map((al) => {
+    if (!al.owner_cap || SEVERITY_RANK[al.severity] <= SEVERITY_RANK[al.owner_cap]) return al;
+    const ips = [...new Set(al.evidence.map((e) => e.src_ip).filter(Boolean))];
+    if (!ips.length || !ips.every((ip) => owner(ip))) return al;
+    return { ...al, severity: al.owner_cap, capped: 'dono_do_painel', reason: `${al.reason} — o mesmo IP entrou no painel sem errar a senha, navegou no admin e enviou o plugin: provável o dono instalando um plugin (confira se ele reconhece o plugin)` };
+  });
+}
+
+// ─────────────────────── busca do site com palavra de ataque ──────────────────
+// "?q=como usar UNION SELECT" e gente buscando. Sem resposta anormal (ver
+// raiseAbnormal), a "exploracao com sucesso" que so vive no texto da busca cai
+function capSearch(al) {
+  if (al.rule_id !== 'web-exploracao-com-sucesso' || al.raised || al.suppressed) return al;
+  const hits = al.evidence.filter((e) => e.http);
+  if (!hits.length || !hits.every((e) => e.attack_where === 'busca')) return al;
+  return { ...al, severity: 'baixa', capped: 'texto_de_busca', reason: `${al.reason} — as palavras de SQL ou de shell estão só no texto da busca, e a resposta tem tamanho normal: provável visitante buscando, não exploração` };
+}
+
+// ─────────────────────── invasor apagando o proprio rastro ────────────────────
+// Apagar do auth.log o IP (ou as linhas de login) da PROPRIA sessao: nenhum admin
+// esconde o proprio acesso. Prova sozinha (ver hostileOf no motor)
+function raiseSelfErase(al) {
+  if (al.rule_id !== 'adulteracao-de-log' || al.suppressed || !al.evidence.some((e) => e.self_erase)) return al;
+  const e = al.evidence.find((x) => x.self_erase);
+  return { ...al, severity: 'critica', case_title: 'Acesso escondido: a sessão apagou o próprio rastro do log', raised: 'apagou_o_proprio_rastro', reason: `${al.reason} — o comando apaga do log o rastro da própria sessão que o rodou (${e.self_erase}): quem entrou está escondendo o próprio acesso` };
+}
+
 /** IPs cujo login um alerta apontou como acesso SUSPEITO (prova_acesso: suspeita). */
 function suspectIps(alerts) {
   const out = new Set();
@@ -876,7 +915,10 @@ function accessIpsOf(members) {
   // (critico e prova por definicao: conta com UID 0, shell reverso)
   const other = proven.length || members.some((m) => m.severity === 'critica' && !m.suppressed);
   const backed = other ? members.filter((m) => m.access_proof === 'com_outro') : [];
-  return [...new Set([...proven, ...backed].flatMap((m) => m.evidence.filter(accessEvent).map((e) => e.src_ip)))];
+  // ataque ao site com resposta fora do normal (dump do banco, metadado da nuvem
+  // devolvido, arquivos lidos): o IP levou o que queria — e o acesso dele
+  const exploited = members.filter((m) => m.raised === 'resposta_anormal' && !m.suppressed && m.group?.src_ip).map((m) => m.group.src_ip);
+  return [...new Set([...proven, ...backed].flatMap((m) => m.evidence.filter(accessEvent).map((e) => e.src_ip)).concat(exploited))];
 }
 
 /**
@@ -921,6 +963,33 @@ function alertKeys(al) {
   return keys;
 }
 
+/**
+ * Alerta que so entrou no caso pelo NOME da conta (o mesmo "deploy" do invasor
+ * e do admin) e nao por IP, sessao, servidor externo ou script: refaz a uniao sem
+ * as chaves de conta e marca quem ficou fora do nucleo (o grupo do alerta lider).
+ * O motor nao transforma o IP dessa sessao em invasor so por isso.
+ */
+function markAccountOnly(attack, find, groups) {
+  for (const members of groups.values()) {
+    for (const m of members) m.linked_by_account = false;
+    if (members.length < 2) continue;
+    const idx = members.map((m) => attack.indexOf(m));
+    const parent = new Map(idx.map((i) => [i, i]));
+    const f = (i) => (parent.get(i) === i ? i : (parent.set(i, f(parent.get(i))), parent.get(i)));
+    const owner = new Map();
+    for (const i of idx) for (const k of alertKeys(attack[i])) {
+      if (k.startsWith('conta:')) continue;
+      if (owner.has(k)) parent.set(f(i), f(owner.get(k)));
+      else owner.set(k, i);
+    }
+    // o nucleo: o grupo do alerta mais grave (o mesmo criterio do lider do caso)
+    const lead = [...members].sort((x, y) => SEVERITY_RANK[y.severity] - SEVERITY_RANK[x.severity] || x.first_ts.localeCompare(y.first_ts))[0];
+    const core = f(attack.indexOf(lead));
+    // a ligacao por tempo (web shell e sudo da conta do site) vale como ligacao de verdade
+    for (const i of idx) if (f(i) !== core && find(i) === find(core) && !attack[i].evidence.some((e) => e.via === 'webshell' || SERVICE_ACCOUNT.test(e.user ?? ''))) attack[i].linked_by_account = true;
+  }
+}
+
 function buildCases(alerts) {
   const attack = alerts.filter((a) => a.category !== 'operacional');
   const parent = attack.map((_, i) => i);
@@ -956,6 +1025,7 @@ function buildCases(alerts) {
     const root = find(i);
     (groups.get(root) ?? groups.set(root, []).get(root)).push(al);
   });
+  markAccountOnly(attack, find, groups);
 
   const cases = [];
   for (const members of groups.values()) {

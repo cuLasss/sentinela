@@ -5,8 +5,10 @@ import { Icon, Spinner } from './ui.jsx';
 import Md, { sectionsOf } from './Md.jsx';
 
 const GRADE = {
-  aprovado: { label: 'Aprovado pela auditoria', icon: 'shieldCheck', c: 'var(--ok)' },
-  com_ressalvas: { label: 'Aprovado com ressalvas', icon: 'info', c: 'var(--med)' },
+  // a auditoria confere a forma (cada citacao existe, as secoes e hipoteses estao
+  // la), nao se a conclusao esta certa: o selo diz so o que ela conferiu
+  aprovado: { label: 'Citações conferidas pela auditoria', icon: 'shieldCheck', c: 'var(--ok)' },
+  com_ressalvas: { label: 'Citações conferidas, com ressalvas', icon: 'info', c: 'var(--med)' },
   rejeitado: { label: 'Rejeitado pela auditoria', icon: 'alert', c: 'var(--crit)' },
 };
 

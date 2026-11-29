@@ -25,7 +25,14 @@ const isIp = (x) => IPV4.test(x) || (IPV6.test(x) && x.includes(':'));
 
 // paginas do proprio site: tirar do ar derruba o site (o invasor pode ter alterado o
 // arquivo, mas a saida e conferir, nao mover)
-const CORE_PAGE = /^(?:index|default|home|login|wp-[\w-]+|xmlrpc|admin-ajax)\.php\d?$/i;
+const CORE_PAGE = /^(?:index|default|home|login|wp-[\w-]+|xmlrpc|admin-ajax|update|upload|config|configuration|settings)\.php\d?$/i;
+// so vai para a quarentena o script que mora onde o site guarda arquivo enviado
+// (ou plugin/tema novo); fora disso e arquivo do proprio site: conferir, nao mover
+const QUARANTINE_DIR = /\/(?:uploads?|arquivos|anexos|files|user-?content|media|storage|images?|tmp|wp-content\/(?:plugins|themes|uploads))\//i;
+const CORE_DIR = /\/wp-(?:admin|includes)\//i;
+// so bloqueia no firewall quem a analise trata como atacante; o resto do caso
+// (conta ligada por sessao ambigua, IP legitimo) vai para "confirmar"
+const BLOCK_ROLES = new Set(['invasor', 'atacante']);
 // IP que carrega boa parte do trafego do site e o proxy, o balanceador ou a CDN:
 // bloquear derruba o site para todo mundo
 const SHARED_SHARE = 0.3;
@@ -42,7 +49,17 @@ export function containmentSteps(c, alerts, events, ov = null) {
   };
   const candidates = c.entities.ips.filter((ip) => isIp(ip) && !PRIVATE.test(ip));
   const shared = candidates.filter((ip) => shareOf(ip) >= SHARED_SHARE);
-  const ips = candidates.filter((ip) => !shared.includes(ip));
+  const roleOf = (ip) => (ov?.actors ?? []).find((x) => x.ip === ip)?.role ?? null;
+  // sem a lista de atores (ou IP fora dela), vale o caso inteiro, como antes
+  const toBlock = (ip) => {
+    const r = roleOf(ip);
+    return !ov?.actors || r === null || BLOCK_ROLES.has(r);
+  };
+  const ips = candidates.filter((ip) => !shared.includes(ip) && toBlock(ip));
+  // IP ligado ao caso so pela conta ou por sessao de atribuicao ambigua (o admin que
+  // entrou depois do invasor, na mesma conta): o backend o separa do caso
+  const ambiguous = (c.entities.ambiguous_ips ?? []).filter((ip) => isIp(ip) && !PRIVATE.test(ip) && !candidates.includes(ip));
+  const confirmFirst = [...candidates.filter((ip) => !shared.includes(ip) && !toBlock(ip)), ...ambiguous];
   // caso com prova (critico, ou com o IP de acesso comprovado) fala em invasor; sem
   // prova, o login pode ter sido do proprio dono da conta: confirmar antes de bloquear
   const proven = c.severity === 'critica' || (c.entities.access_ips?.length ?? 0) > 0;
@@ -54,6 +71,12 @@ export function containmentSteps(c, alerts, events, ov = null) {
       title: proven ? (ips.length > 1 ? 'Bloquear os IPs do invasor' : 'Bloquear o IP do invasor') : ips.length > 1 ? 'Bloquear os IPs suspeitos, depois de confirmar' : 'Bloquear o IP suspeito, depois de confirmar',
       cmds: ips.map((ip) => `sudo ufw insert 1 deny from ${ip} || sudo ufw deny from ${ip}`),
       note: proven ? firewallNote : `Sem prova de invasão: confirme com o dono da conta que o acesso não foi dele (um IP de casa ou do escritório também erra senha). ${firewallNote}`,
+    });
+  if (confirmFirst.length)
+    steps.push({
+      title: confirmFirst.length > 1 ? `Confirmar antes de bloquear: ${confirmFirst.join(', ')}` : `Confirmar antes de bloquear: ${confirmFirst[0]}`,
+      cmds: [],
+      note: 'Estes IPs aparecem no caso pela conta ou pela sessão (pode ser você ou alguém do time entrando depois do invasor), não por ataque. Pergunte a quem usa a conta antes de bloquear.',
     });
   for (const ip of shared)
     steps.push({
@@ -78,7 +101,7 @@ export function containmentSteps(c, alerts, events, ov = null) {
   const scripts = [...new Set(evidence.filter((e) => e.http?.path && e.http.status < 400).map((e) => e.http.path.split('?')[0]).filter((p) => SCRIPT.test(p)))];
   for (const p of scripts.slice(0, 2)) {
     const name = p.split('/').pop();
-    if (CORE_PAGE.test(name)) {
+    if (CORE_PAGE.test(name) || CORE_DIR.test(p) || !QUARANTINE_DIR.test(p)) {
       steps.push({
         title: `Conferir ${p} (sem tirar do ar)`,
         cmds: [],
@@ -101,6 +124,16 @@ export function containmentSteps(c, alerts, events, ov = null) {
   const created = new Set(evidence.filter((e) => e.type === 'privesc.uid0_account' || e.type === 'persistence.account').map((e) => e.target_user).filter(Boolean));
   for (const u of c.entities.users.filter((x) => !SERVICE.test(x))) {
     if (!LINUX_USER.test(u)) continue;
+    // o root nunca: travado, o servidor fica sem acesso de emergencia e o cron do
+    // root para. O caminho e trocar a senha e fechar o login direto de root
+    if (u === 'root') {
+      steps.push({
+        title: 'Proteger o root (sem travar a conta)',
+        cmds: ['sudo passwd root', "sudo sed -i 's/^#\\?PermitRootLogin.*/PermitRootLogin no/' /etc/ssh/sshd_config && sudo sshd -t && sudo systemctl reload ssh"],
+        note: 'Não trave o root: o servidor ficaria sem acesso de emergência e o cron do root pararia. Troque a senha e feche o login direto de root pelo SSH (entre com o seu usuário e use sudo).',
+      });
+      continue;
+    }
     steps.push({
       title: created.has(u) ? `Desativar a conta ${u}, criada pelo invasor` : proven ? `Travar a conta ${u} e derrubar as sessões dela` : `Se o acesso não foi do dono: travar a conta ${u}`,
       cmds: [`sudo usermod -L -e 1 ${u}`, `sudo loginctl terminate-user ${u}`],
@@ -137,7 +170,7 @@ export default function Containment({ c, alerts, events, ov = null }) {
   return (
     <>
       <button type="button" className="btn btn-ghost btn-sm" style={{ justifySelf: 'start' }} aria-expanded={open} onClick={() => setOpen((v) => !v)}>
-        <Icon name="terminal" size={16} /> Conter agora: comandos prontos
+        <Icon name="terminal" size={16} /> Conter agora: comandos para revisar e rodar
       </button>
       {open && (
         <div className="contain card">

@@ -50,6 +50,7 @@ const plural = (k, one, many) => (k === 1 ? one : many);
 
 /** Por que um IP que entrou e suspeito, em uma frase (o que ele fez alem de entrar). */
 function suspectWhy(a) {
+  if (a.suspect_why) return a.suspect_why;
   if (a.ssh.office) {
     const who = [...new Set(a.ssh.accepted.map((x) => x.user).filter(Boolean))];
     return `${a.ip} entrou em ${who.length} contas (${who.join(', ')}), cada uma depois de poucas senhas erradas da própria conta (${n(a.ssh.failed)} no total): pode ser um escritório atrás do mesmo IP — confirme com essas pessoas`;
@@ -105,7 +106,7 @@ export function assess({ actors, logins, bursts, cases = [], alerts = [] }) {
       const login = (lead.evidence ?? []).some((e) => ACCEPTED.has(e.event_type));
       why.push(login ? `${lead.title}${more}: houve login aceito, sem prova de que foi o invasor — confirme com o dono da conta.` : `${lead.title}${more}: a Guarda abriu um caso, sem acesso comprovado.`);
     } else if (suspeitos.length) {
-      const tail = suspeitos[0].ssh.office ? '.' : ': pode ser o dono da conta errando a senha — confirme com ele.';
+      const tail = suspeitos[0].ssh.office || suspeitos[0].suspect_why ? '.' : ': pode ser o dono da conta errando a senha — confirme com ele.';
       why.push(`${suspectWhy(suspeitos[0])}${suspeitos.length > 1 ? ` (e mais ${suspeitos.length - 1} IP${suspeitos.length > 2 ? 's' : ''})` : ''}${tail}`);
     } else if (invasores.length) {
       why.push(`${invasores.length} ${invasores.length > 1 ? 'IPs obtiveram' : 'IP obteve'} acesso depois de atacar, sem caso aberto pela Guarda.`);
@@ -219,6 +220,8 @@ export function buildIncidentContext(result, { budgetTokens = 12_000, environmen
       bytes: totals.bytes ?? null,
       security_events: securityEvents,
       web_requests: totals.web_requests ?? 0,
+      // requisicoes web com padrao de ataque, web shell ou varredura (fora de security_events)
+      web_attacks: totals.web_attacks ?? 0,
       by_family: familyCounts,
       by_stage: totals.by_stage ?? {},
       by_type: totals.by_type ?? {},
@@ -277,6 +280,8 @@ export function buildIncidentContext(result, { budgetTokens = 12_000, environmen
   if (logins.sessions.some((s) => s.ambiguous)) ctx.gaps.push('Ha comandos atribuidos a mais de uma sessao aberta do mesmo usuario (marcados como ambiguos).');
   if (!sources.some((s) => /auth|secure|syslog|journal/i.test(s.file)) && !(totals.by_family?.autenticacao > 0)) ctx.gaps.push('Nenhum log de autenticacao (auth.log/secure/journald) no lote: logins e comandos nao podem ser verificados.');
   if (!(totals.web_requests > 0)) ctx.gaps.push('Nenhum access log web no lote: ataques via HTTP nao podem ser verificados.');
+  const skipped = result.skipped ?? [];
+  if (skipped.length) ctx.gaps.push(`${n(skipped.length)} arquivo(s) dentro do zip ficaram fora da analise (formato que o Sentinela nao le): ${skipped.slice(0, 10).join(', ')}${skipped.length > 10 ? ` (e mais ${n(skipped.length - 10)})` : ''}.`);
 
   const rendered = renderWithinBudget(ctx, budgetTokens);
   ctx.rendered = rendered;
@@ -351,6 +356,7 @@ function actorView(a, tag) {
       paths: a.web.paths,
     },
     injection: a.injection,
+    suspect_why: a.suspect_why ?? null,
     evidence: a.samples.map(tag),
   };
 }

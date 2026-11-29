@@ -16,11 +16,12 @@ import { mkdir, rm, readdir, stat } from 'node:fs/promises';
 import { createWriteStream, createReadStream } from 'node:fs';
 import StreamZip from 'node-stream-zip';
 import { createInterface } from 'node:readline';
-import { join, basename, resolve } from 'node:path';
+import { join, basename, resolve, posix } from 'node:path';
 import { tmpdir } from 'node:os';
 import { randomBytes, createHash } from 'node:crypto';
 import { pipeline } from 'node:stream/promises';
 import { Transform } from 'node:stream';
+import { createGunzip } from 'node:zlib';
 
 import { openSource } from './generic.js';
 import { createEngine } from './engine.js';
@@ -127,8 +128,8 @@ export function describe(a) {
     updated_at: a.updated_at ?? null,
     watch: describeWatch(a.watch),
     budget_tokens: a.budget_tokens ?? null,
-    files: a.files.map((f) => ({ name: f.name, bytes: f.bytes, zip: isZip(f.name) || undefined })),
-    archives: Object.values(a.archives ?? {}).map((r) => ({ from: r.from, entries: r.files.length, bytes: r.files.reduce((s, f) => s + f.bytes, 0), error: r.error })),
+    files: a.files.map((f) => ({ name: f.name, bytes: f.bytes, zip: isZip(f.name) || isGz(f.name) || undefined })),
+    archives: Object.values(a.archives ?? {}).map((r) => ({ from: r.from, entries: r.files.length, bytes: r.files.reduce((s, f) => s + f.bytes, 0), error: r.error, skipped: r.skipped?.length ? r.skipped : undefined })),
     parsed_files: a.parse_files?.length ?? null,
     progress: a.progress,
     error: a.error,
@@ -230,19 +231,39 @@ const signatureOf = (files) => files.map((f) => `${f.name}:${f.bytes}`).sort().j
 // Um zip e um CONTAINER: nao e parseado, e expandido em arquivos parseaveis.
 // Limites contra zip-bomba: total extraido, numero de entradas e profundidade.
 // Nome da entrada vira basename (sem caminho): "../../etc/x" nao escapa da pasta.
-const PARSEABLE = /\.(txt|log|csv|\d+)$/i;
+// O que o /var/log tem: extensao de log (.log, .txt, .csv, .json do journald,
+// rotacao .1), o nome sem extensao (secure, messages, syslog, cron) e o .gz da
+// rotacao, que e descompactado com o mesmo teto
+const LOG_EXT = /\.(?:txt|log|csv|json|jsonl|\d+)$/i;
+const LOG_NAME = /^(?:secure|messages|syslog|cron|maillog|kern|auth|daemon|user|debug|dmesg|access_log|error_log|ssl_access_log|ssl_error_log|ssl_request_log)(?:[.-][\w.-]*)?$/i;
+const parseable = (name) => LOG_EXT.test(name) || LOG_NAME.test(name);
 const isZip = (name) => /\.zip$/i.test(name);
+// .tar.gz e pacote de varios arquivos: nao e um log compactado
+const isGz = (name) => /\.gz$/i.test(name) && !/\.(?:tar\.gz|tgz)$/i.test(name);
 // na demonstracao publica o teto e menor: o disco e de uma VM dividida
 const MAX_EXTRACT_BYTES = Number(process.env.SENTINELA_MAX_EXTRACT_MB ?? (process.env.SENTINELA_PUBLIC_DEMO === '1' ? 600 : 2048)) * 1024 ** 2;
 const tooMuch = () => new Error(`conteúdo descompactado acima de ${Math.round(MAX_EXTRACT_BYTES / 1024 ** 2)} MB`);
+// o zip do PowerShell 5 (Compress-Archive) grava "var\log\auth.log": a barra
+// invertida vira "/" e so o caminho que sai da pasta (.., raiz, C:) e recusado
+const DANGEROUS_ENTRY = /^[a-z]+:|^\/|(?:^|\/)\.\.(?:\/|$)/i;
+// mensagens da biblioteca de zip (em ingles) para quem le a tela
+function zipErrorPt(msg) {
+  const m = String(msg ?? '');
+  if (/acima de|arquivos dentro|perigoso/.test(m)) return m;
+  if (/encrypt/i.test(m)) return 'zip protegido por senha';
+  if (/Malicious entry/i.test(m)) return `entrada com caminho perigoso: ${m.replace(/^.*?Malicious entry:\s*/i, '').slice(0, 120)}`;
+  if (/Bad archive|Invalid|Unexpected|corrupt|signature|header|unknown compression|Bad local file/i.test(m)) return 'arquivo corrompido ou que não é um zip válido';
+  if (/incorrect header check|unexpected end of file|invalid (?:block|distance|code)/i.test(m)) return 'arquivo .gz corrompido';
+  return m;
+}
 
 /**
  * Extrai uma entrada contando os bytes que saem de verdade. O tamanho que o zip
  * DECLARA nao vale: com o bit 3 (descritor de dados) a biblioteca nao confere, e
- * entradas que apontam para os mesmos dados multiplicam a saida.
+ * entradas que apontam para os mesmos dados multiplicam a saida. `gunzip`: a
+ * entrada e um .gz (a conta e do que sai descompactado)
  */
-async function extractCounted(zip, entryName, path, budget) {
-  const src = await zip.stream(entryName);
+async function extractCounted(src, path, budget, gunzip = false) {
   let n = 0;
   const counter = new Transform({
     transform(chunk, _enc, cb) {
@@ -251,16 +272,17 @@ async function extractCounted(zip, entryName, path, budget) {
       cb(null, chunk);
     },
   });
-  await pipeline(src, counter, createWriteStream(path));
+  await (gunzip ? pipeline(src, createGunzip(), counter, createWriteStream(path)) : pipeline(src, counter, createWriteStream(path)));
   return n;
 }
 const MAX_ENTRIES = 2000;
 const safeName = (s) => String(s).replace(/[^\w.-]+/g, '_').slice(0, 60);
+const MAX_SKIPPED = 200;
 
 async function expandArchives(a) {
   a.archives ??= {};
   const out = [];
-  const queue = a.files.filter((f) => isZip(f.name)).map((f) => ({ ...f, depth: 0 }));
+  const queue = a.files.filter((f) => isZip(f.name) || isGz(f.name)).map((f) => ({ ...f, depth: 0 }));
   const expanded = [];
   let extractedBytes = 0;
   let entriesSeen = 0;
@@ -272,43 +294,67 @@ async function expandArchives(a) {
       expanded.push(...prev.files);
       continue;
     }
-    const dest = join(a.dir, 'extraido', `${safeName(basename(z.name).replace(/\.zip$/i, '')).slice(0, 40)}-${createHash('sha256').update(z.path).digest('hex').slice(0, 8)}`);
+    const dest = join(a.dir, 'extraido', `${safeName(basename(z.name).replace(/\.(?:zip|gz)$/i, '')).slice(0, 40)}-${createHash('sha256').update(z.path).digest('hex').slice(0, 8)}`);
     await rm(dest, { recursive: true, force: true });
     await mkdir(dest, { recursive: true });
-    const rec = { from: z.name, size: z.bytes, files: [], error: null };
+    const rec = { from: z.name, size: z.bytes, files: [], skipped: [], error: null };
     try {
-      const zip = new StreamZip.async({ file: z.path });
-      const entries = Object.values(await zip.entries());
-      const taken = new Set();
-      for (const e of entries) {
-        if (e.isDirectory) continue;
-        if (++entriesSeen > MAX_ENTRIES) throw new Error(`mais de ${MAX_ENTRIES} arquivos dentro dos zips`);
-        const isInner = isZip(e.name) && z.depth < 1;
-        if (!PARSEABLE.test(e.name) && !isInner) continue;
-        // o declarado so serve para recusar cedo o zip honesto grande demais
-        if (extractedBytes + e.size > MAX_EXTRACT_BYTES) throw tooMuch();
-        let name = basename(e.name);
-        for (let i = 2; taken.has(name); i++) name = `${i}-${basename(e.name)}`;
-        taken.add(name);
+      if (isGz(z.name)) {
+        // .gz enviado direto (auth.log.2.gz): um log so, descompactado com o teto
+        const name = safeName(basename(z.name).slice(0, -3)) || 'log';
         const path = join(dest, name);
-        const written = await extractCounted(zip, e.name, path, MAX_EXTRACT_BYTES - extractedBytes);
+        const written = await extractCounted(createReadStream(z.path), path, MAX_EXTRACT_BYTES - extractedBytes, true);
         extractedBytes += written;
-        if (isInner) queue.push({ name, path, bytes: written, owned: true, depth: z.depth + 1 });
-        else rec.files.push({ name, path, bytes: written, owned: true, from: z.name });
+        rec.files.push({ name, path, bytes: written, owned: true, from: z.name });
+      } else {
+        const zip = new StreamZip.async({ file: z.path, skipEntryNameValidation: true });
+        try {
+          const entries = Object.values(await zip.entries());
+          const taken = new Set();
+          for (const e of entries) {
+            if (e.isDirectory) continue;
+            if (++entriesSeen > MAX_ENTRIES) throw new Error(`mais de ${MAX_ENTRIES} arquivos dentro dos zips`);
+            const norm = e.name.replace(/\\/g, '/');
+            if (DANGEROUS_ENTRY.test(norm)) throw new Error(`entrada com caminho perigoso recusada: ${norm.slice(0, 120)}`);
+            const base = posix.basename(norm);
+            const isInner = isZip(base) && z.depth < 1;
+            const gz = isGz(base);
+            const inner = gz ? base.slice(0, -3) : base;
+            if (!isInner && !parseable(inner)) {
+              // metadado do macOS nao e arquivo de quem enviou; o resto vai para as lacunas
+              if (!/^__MACOSX\//.test(norm) && base !== '.DS_Store' && rec.skipped.length < MAX_SKIPPED) rec.skipped.push(norm);
+              continue;
+            }
+            // o declarado so serve para recusar cedo o zip honesto grande demais
+            if (extractedBytes + e.size > MAX_EXTRACT_BYTES) throw tooMuch();
+            let name = inner;
+            for (let i = 2; taken.has(name); i++) name = `${i}-${inner}`;
+            taken.add(name);
+            const path = join(dest, name);
+            const written = await extractCounted(await zip.stream(e.name), path, MAX_EXTRACT_BYTES - extractedBytes, gz);
+            extractedBytes += written;
+            if (isInner) queue.push({ name, path, bytes: written, owned: true, depth: z.depth + 1 });
+            else rec.files.push({ name, path, bytes: written, owned: true, from: z.name });
+          }
+          if (!rec.files.length && !entries.some((e) => isZip(e.name))) rec.error = 'nenhum log legível dentro do zip (.log, .txt, .csv, .json, .gz, secure, syslog, messages...)';
+        } finally {
+          await zip.close().catch(() => {});
+        }
       }
-      await zip.close();
-      if (!rec.files.length && !entries.some((e) => isZip(e.name))) rec.error = 'nenhum .log/.txt/.csv dentro do zip';
     } catch (err) {
-      rec.error = `zip inválido ou recusado: ${err.message}`;
+      rec.error = `${isGz(z.name) ? '.gz inválido ou recusado' : 'zip inválido ou recusado'}: ${zipErrorPt(err.message)}`;
     }
     a.archives[z.path] = rec;
     expanded.push(...rec.files);
   }
 
-  for (const f of a.files) if (!isZip(f.name)) out.push(f);
+  for (const f of a.files) if (!isZip(f.name) && !isGz(f.name)) out.push(f);
   out.push(...expanded);
   return out;
 }
+
+/** Arquivos dos zips que ficaram fora da analise (formato que o Sentinela nao le). */
+const skippedFiles = (a) => Object.values(a.archives ?? {}).flatMap((r) => (r.skipped ?? []).map((name) => `${r.from}: ${name}`));
 
 // ─────────────────────────────── pipeline ────────────────────────────────────
 
@@ -458,9 +504,11 @@ export async function run(a, { environment = {}, budgetTokens, silent = false } 
       prog.files_done += 1;
     }
     for (const rec of Object.values(a.archives ?? {})) {
-      if (rec.error) sources.push({ file: rec.from, format: 'zip', lines: 0, records: 0, orphans: 0, error: rec.error });
+      if (rec.error) sources.push({ file: rec.from, format: isGz(rec.from) ? 'gz' : 'zip', lines: 0, records: 0, orphans: 0, error: rec.error });
     }
     a.result = engine.result({ lines, sources, final: true });
+    // nada fica de fora em silencio: o que o zip trazia e nao foi lido vira lacuna
+    a.result.skipped = skippedFiles(a);
     a.environment = { ...environment };
     rebuildContext(a, { budgetTokens });
     a.status = 'ready';

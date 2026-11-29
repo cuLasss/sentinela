@@ -74,8 +74,8 @@ function Upload({ config, onOpen, notify }) {
       >
         <Icon name="upload" />
         <strong>Arraste os logs aqui ou clique para escolher</strong>
-        <span className="muted small">auth.log, secure, syslog, journald (journalctl -o json), access.log do nginx/apache, .csv ou .zip · até {max} MB</span>
-        <input ref={input} type="file" multiple accept=".log,.txt,.csv,.zip,.1,.2,text/plain" hidden onChange={(e) => pick(e.target.files)} />
+        <span className="muted small">auth.log, secure, syslog, journald (journalctl -o json), access.log do nginx/apache, .csv, .gz ou um .zip da /var/log · até {max} MB</span>
+        <input ref={input} type="file" multiple accept=".log,.txt,.csv,.zip,.gz,.json,.jsonl,.1,.2,text/plain,application/json,application/gzip" hidden onChange={(e) => pick(e.target.files)} />
       </div>
       {files.length > 0 && (
         <div className="card card-pad stack" style={{ gap: 12 }}>

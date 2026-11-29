@@ -57,6 +57,12 @@ export const EVENT_TYPES = {
   'account.root_password': { family: 'persistencia', stage: 'persistencia', mitre: ['T1098'], label: 'Senha do root alterada' },
   'defense.sshd_weakened': { family: 'persistencia', stage: 'persistencia', mitre: ['T1556', 'T1098'], label: 'SSH enfraquecido (login de root ou por senha liberado)' },
   'defense.log_forgery': { family: 'evasao', stage: 'evasao', mitre: ['T1036', 'T1565.001'], label: 'Linha forjada no journald' },
+  'defense.logging_off': { family: 'evasao', stage: 'evasao', mitre: ['T1562.006'], label: 'Registro do sistema desligado (rsyslog/journald)' },
+  'privesc.suid_shell': { family: 'persistencia', stage: 'escalada', mitre: ['T1548.001'], label: 'Bit SUID num shell ou num binário escondido' },
+  'persistence.ld_preload': { family: 'persistencia', stage: 'persistencia', mitre: ['T1574.006'], label: 'Biblioteca forçada em todo programa (ld.so.preload)' },
+  'persistence.systemd_unit': { family: 'persistencia', stage: 'persistencia', mitre: ['T1543.002'], label: 'Serviço do systemd criado' },
+  // mesma familia do sudo comum: classificar o "enable" nao muda a conta de eventos
+  'persistence.service_enable': { family: 'privilegio', stage: null, mitre: [], label: 'Serviço habilitado no boot (systemctl enable)' },
   'net.firewall.block': { family: 'rede', stage: 'reconhecimento', mitre: ['T1046'], label: 'Conexão bloqueada pelo firewall' },
   'system.cron': { family: 'sistema', stage: null, mitre: [], label: 'Tarefa agendada executada' },
   'system.service': { family: 'sistema', stage: null, mitre: [], label: 'Evento de serviço' },
@@ -158,14 +164,27 @@ const CMD_RULES = [
   // abrindo um shell; so conta com redirecionamento para a rede
   { type: 'exec.reverse_shell', re: /\/dev\/(?:tcp|udp)\/|\bn(?:c|cat|etcat)\b[^|;\n]*(?:\s-\w*[ec]\w*\s|\s--(?:exec|sh-exec|lua-exec)\b)|\bbash\s+-i\b[^\n]*(?:>&|<&)|socket\.socket\(|\bIO::Socket::INET\b|\bperl\b[^\n]*\bsocket\s*\(|\bsocat\b[^\n]*\bexec:|\bfsockopen\s*\(|\bTCPSocket\.(?:open|new)\b|\bmkfifo\b[\s\S]*\bnc\b/i, level: 'err' },
   { type: 'privesc.uid0_account', re: /\b(?:useradd|adduser|usermod)\b[^\n]*(?:\s-o\b[^\n]*\s-u\s*0\b|\s-u\s*0\b)/i, level: 'err' },
+  // ESCREVER no /etc/ld.so.preload: a biblioteca entra em todo programa (rootkit
+  // de usuario). Admin nao usa; ler (cat) nao conta
+  { type: 'persistence.ld_preload', re: /(?:>>?\s*|\btee\b[^\n]*\s|\b(?:cp|mv|install|ln)\b[^\n]*\s|\bsed\s+-i\b[^\n]*\s)\/etc\/ld\.so\.preload\b/i, level: 'err' },
+  // bit SUID num shell, numa pasta temporaria ou num arquivo escondido: a porta
+  // de volta para root ("cp /bin/bash /var/tmp/.x; chmod 4755 /var/tmp/.x").
+  // So o SUID (u+s, 4xxx, 6xxx): setgid em pasta compartilhada (g+s, 2775) e rotina
+  { type: 'privesc.suid_shell', re: /\bchmod\b[^\n]*?(?:\s(?:u|ug|gu|ugo|a)?\+[rwxX]*s|\s0?[4-7][0-7]{3})\b[^\n]*?\s\S*(?:\/tmp\/|\/var\/tmp\/|\/dev\/shm\/|\/\.[\w.-]|\/(?:ba|da|z|k)?sh\b)|\bcp\s+(?:-\S+\s+)*\/(?:usr\/)?bin\/(?:ba|da|z|k)?sh\s+(\S+)[^\n]*\bchmod\b[^\n]*(?:\+[rwxX]*s|\s0?[4-7][0-7]{3})\s+\1|\binstall\b[^\n]*\s-m\s*0?[4-7][0-7]{3}\b[^\n]*\/(?:usr\/)?bin\/(?:ba|da|z|k)?sh\b/i, level: 'err' },
   // so o log do SISTEMA (onde fica o rastro do invasor) conta: limpar o log da
   // propria aplicacao (truncate /var/log/app/debug.log, saida de script para
-  // /var/log/app.log) e manutencao; journald so com corte para segundos/poucos KB
-  { type: 'defense.log_tamper', re: /(?:\bsed\s+-i\b|\btruncate\b|\bshred\b|\brm\s+-\w+|>\s*)[^\n]*\/var\/log\/(?:auth\.log|secure|syslog|messages|wtmp|btmp|lastlog|faillog|kern\.log|audit\/|journal\/)|\bhistory\s+-c\b|\bunset\s+HISTFILE\b|\bHISTSIZE=0\b|\bjournalctl\b[^\n]*--vacuum-(?:time=\d+s\b|size=\d+[kb]?\b|files=1\b)/i, level: 'err' },
+  // /var/log/app.log) e manutencao; journald so com corte para segundos/poucos KB.
+  // "rm" sem opcao tambem apaga (rm /var/log/auth.log.1), e o historico do shell
+  // apontado para /dev/null e o mesmo que "history -c" para sempre
+  { type: 'defense.log_tamper', re: /(?:\bsed\s+-i\b|\btruncate\b|\bshred\b|(?:^|[;&|(]\s*|\s-c\s+['"]?)(?:\S*\/)?rm\s|>\s*)[^\n]*\/var\/log\/(?:auth\.log|secure|syslog|messages|wtmp|btmp|lastlog|faillog|kern\.log|audit\/|journal\/)|\bhistory\s+-c\b|\bunset\s+HISTFILE\b|\bHISTSIZE=0\b|\bHISTFILE=\/dev\/null\b|\bln\s+-\w*s\w*\s+\/dev\/null\s+\S*_history\b|(?:(?:^|[;&|(]\s*)(?:\S*\/)?rm\s|\bshred\b|\btruncate\b)[^\n]*\/\.(?:bash|zsh|sh)_history\b|\bjournalctl\b[^\n]*--vacuum-(?:time=\d+s\b|size=\d+[kb]?\b|files=1\b)/i, level: 'err' },
   { type: 'defense.firewall_off', re: /\bufw\s+disable\b|\biptables\s+-F\b|\bsystemctl\s+(?:stop|disable)\s+(?:ufw|firewalld|fail2ban|auditd)\b/i, level: 'err' },
+  // parar quem grava o log (rsyslog, journald): o que vem depois nao fica registrado.
+  // Reiniciar (restart/reload) e rotina e nao casa
+  { type: 'defense.logging_off', re: /\bsystemctl\s+(?:--\S+\s+)*(?:stop|disable|mask|kill)\s+(?:--now\s+)?(?:rsyslog|syslog-ng|syslog|systemd-journald|journald)(?:\.service|\.socket)?\b|\bservice\s+(?:rsyslog|syslog-ng|syslog)\s+stop\b|\b(?:kill|pkill|killall)\b[^\n]*\b(?:rsyslogd|syslog-ng|systemd-journald)\b/i, level: 'err' },
   // ESCREVER "PermitRootLogin yes" / "PasswordAuthentication yes" no sshd_config:
-  // abre a porta para entrar como root ou por senha. Ler (grep) nao conta
-  { type: 'defense.sshd_weakened', re: /^(?=[^\n]*\b(?:PermitRootLogin|PasswordAuthentication|PermitEmptyPasswords)\s+yes\b)(?=[^\n]*sshd_config)(?=[^\n]*(?:\bsed\b[^\n]*\s-i|\btee\b|>|\bperl\b[^\n]*\s-\w*i))/i, level: 'err' },
+  // abre a porta para entrar como root ou por senha. Ler (grep) nao conta, e o
+  // "yes" do lado da BUSCA de um sed (yes → no) e endurecer, nao enfraquecer
+  { type: 'defense.sshd_weakened', test: (cmd) => weakensSshd(cmd), level: 'err' },
   // trocar a senha do root (o admin faz isso raramente; o invasor, para voltar)
   { type: 'account.root_password', re: /\bpasswd\s+(?:-\w+\s+)*root\s*$|\broot:\S*\s*\|\s*(?:sudo\s+)?chpasswd\b|\busermod\b[^\n]*\s-p\s+\S+\s+root\s*$/i, level: 'warning' },
   // ESCREVER numa authorized_keys (porta dos fundos por chave); chmod/cat e higiene
@@ -173,6 +192,9 @@ const CMD_RULES = [
   // INSTALAR um agendamento ("... | crontab -", gravar em /etc/cron.d): vem antes
   // do download porque a linha agendada costuma carregar o proprio curl
   { type: 'persistence.cron', re: /\|\s*crontab\s+-\s*$|\|\s*crontab\s*$|>>?\s*\/etc\/(?:crontab\b|cron\.d\/)|\/var\/spool\/cron\//i, level: 'err' },
+  // unidade nova do systemd (o servico que volta a cada boot). Sozinha e trabalho
+  // de admin; a regra so alerta com o "enable" logo depois
+  { type: 'persistence.systemd_unit', re: /(?:>>?\s*|\btee\b[^\n]*\s|\b(?:cp|mv|install|ln)\b[^\n]*\s)\S*(?:\/etc\/systemd\/system\/|\/(?:usr\/)?lib\/systemd\/system\/|\.config\/systemd\/user\/)[\w@.-]+\.(?:service|timer|socket|path)\b/i, level: 'warning' },
   { type: 'exec.download', re: /\b(?:wget|curl|fetch|tftp|scp)\b[^\n]*\b(?:https?|ftp):\/\//i, level: 'warning' },
   { type: 'exec.tmp_binary', re: /\bchmod\b[^\n]*(?:\+x|\b[0-7]?[0-7][0-7][1357]\b)[^\n]*(?:\/tmp\/|\/dev\/shm\/|\/var\/tmp\/)/i, level: 'err' },
   // usermod -aG sudo x, usermod -a -G docker,wheel x, gpasswd -a x sudo, adduser x sudo
@@ -186,6 +208,8 @@ const CMD_RULES = [
   // juntar dados num pacote (tar c..., zip, dump do banco) e o passo antes de leva-los
   // (backup do admin tambem e tar: nivel info — pelo web shell o evento ja e grave)
   { type: 'collection.archive', re: /\btar\s+-?[a-z]*c[a-z]*\s|\bzip\s+-[a-z]*r|\b7za?\s+a\s|\bmysqldump\b|\bpg_dump(?:all)?\b/i, level: 'info' },
+  // "systemctl enable nginx" e rotina (info): so conta ao lado de uma unidade nova
+  { type: 'persistence.service_enable', re: /\bsystemctl\s+(?:--\S+\s+)*enable\b/i, level: 'info' },
   { type: 'discovery.recon', re: /^(?:\/usr\/bin\/|\/bin\/)?(?:id|whoami|uname(?:\s+-a)?|hostname|w|last|cat\s+\/etc\/(?:passwd|os-release))\s*$/i, level: 'info' },
 ];
 
@@ -222,10 +246,31 @@ function accountOf(type, cmd) {
   return g ? g[1] : createdAccount(s);
 }
 
+const SSHD_KEY_YES = /\b(?:PermitRootLogin|PasswordAuthentication|PermitEmptyPasswords)\s+yes\b/i;
+const SSHD_KEY = /\b(?:PermitRootLogin|PasswordAuthentication|PermitEmptyPasswords)\b/i;
+// s<d>busca<d>troca<d>: o delimitador pode ser / | # , : @ !
+const SED_SUBST_RE = /(?:^|[\s;'"{])s([/|#,:@!])((?:\\.|(?!\1)[^\n])*)\1((?:\\.|(?!\1)[^\n])*)\1[gIi\d]*/g;
+
+/** O comando GRAVA "yes" numa das chaves perigosas do sshd_config? */
+export function weakensSshd(cmd) {
+  const s = String(cmd ?? '');
+  if (!/sshd_config/i.test(s) || !SSHD_KEY.test(s)) return false;
+  if (!/\bsed\b[^\n]*\s-\w*i|\btee\b|>|\bperl\b[^\n]*\s-\w*i/i.test(s)) return false;
+  let rest = s;
+  for (const m of s.matchAll(SED_SUBST_RE)) {
+    const [whole, , search, replace] = m;
+    // o que fica escrito e o lado da troca ("\1 yes" com a chave na busca tambem)
+    if (/\byes\b/i.test(replace) && (SSHD_KEY.test(replace) || SSHD_KEY.test(search))) return true;
+    rest = rest.replace(whole, ' ');
+  }
+  // fora das trocas do sed: echo/tee/printf/"$a" que acrescentam a linha inteira
+  return SSHD_KEY_YES.test(rest);
+}
+
 export function classifyCommand(cmd) {
   if (!cmd) return null;
   for (const r of CMD_RULES) {
-    if (r.re.test(cmd)) {
+    if (r.test ? r.test(cmd) : r.re.test(cmd)) {
       const level = r.type === 'exec.download' && (TMP_TARGET_RE.test(cmd) || PIPE_TO_SHELL_RE.test(cmd)) ? 'err' : r.level;
       return { type: r.type, level };
     }
@@ -289,7 +334,8 @@ const WEB_ATTACKS = [
 // CRUA e decodificado depois: um "&" codificado (%26) faz parte do comando, um
 // "&" literal separa parametros
 const WEBSHELL_PARAM_RE = /[?&](?:cmd|exec|command|shell|c|0)=([^&#]*)/gi;
-const SCRIPT_ROUTE_RE = /\.(?:php\d?|phtml|jspx?|aspx?)$/i;
+// .phar e .pht tambem rodam como PHP em muito Apache: o truque de quem burla a lista de extensoes
+const SCRIPT_ROUTE_RE = /\.(?:php\d?|phtml|pht|phar|jspx?|aspx?)$/i;
 // programas que, com argumento ou sintaxe de shell, so podem ser comando
 const SHELL_PROGRAMS = new Set('ls cat cd echo printf wget curl fetch chmod chown chattr rm mv cp mkdir touch find grep egrep tar zip unzip gzip gunzip nc ncat netcat socat bash sh dash zsh ksh python python2 python3 perl php ruby node lua sudo su crontab kill killall pkill nohup base64 xxd head tail less more awk sed ps uname id whoami hostname ifconfig ip netstat ss env export history which whereis locate df du free uptime w who last systemctl service useradd usermod passwd ssh scp ftp tftp ping nslookup dig cmd powershell pwsh net dir type tasklist taskkill ipconfig systeminfo certutil bitsadmin reg sc schtasks mshta rundll32 wmic pwd stat readlink mount getent mysql psql openssl dd xargs setsid nmap'.split(' '));
 // palavra solta que so serve para isso
@@ -314,7 +360,9 @@ export function looksLikeCommand(value, { alone = false } = {}) {
 
 // script dentro de plugin, tema ou pasta de upload: ali o web shell usa qualquer
 // nome de parametro (hello.php?z=uname -a). Fora dessas pastas, so os nomes classicos
-const LOOSE_SHELL_ROUTE_RE = /\/(?:wp-content\/(?:plugins|themes|uploads)|uploads?|arquivos|anexos|files|user-?content)\/[^?#]*\.(?:php\d?|phtml|phar|jspx?|aspx?)$/i;
+// Pastas de midia (avatar, foto do perfil, storage do Laravel) tambem recebem
+// envio de visitante: ali so com comando inequivoco no parametro (strictCommand)
+const LOOSE_SHELL_ROUTE_RE = /\/(?:wp-content\/(?:plugins|themes|uploads)|uploads?|arquivos|anexos|files|user-?content|media|storage|images?|imagens|img|fotos?|avatars?|static\/uploads|assets\/uploads|public\/uploads)\/[^?#]*\.(?:php\d?|phtml|pht|phar|jspx?|aspx?)$/i;
 const ANY_PARAM_RE = /[?&][^=&#]*=([^&#]*)/g;
 const SHELL_SYNTAX = /[;|&`<>]|\$\(/;
 
@@ -366,7 +414,17 @@ export function scriptRouteOf(path) {
 // pacote de dados servido pelo site: so quando o NOME entrega (arquivo oculto,
 // backup, dump) — catalogo.zip na pasta de uploads e download normal de site
 const ARCHIVE_RE = /\.(?:zip|tgz|tar|gz|bz2|xz|7z|rar|sql|bak|dump)$/i;
-const BACKUP_NAME_RE = /(?:^|[/_.-])(?:backup|bkp|bak|dump|database|db|sql|site|www|html|public_html|htdocs|export|full)(?:[_.-]|\d|$)/i;
+// So a palavra que diz "copia dos dados" (backup, dump, db). "site", "full",
+// "export" e "planilha" sao nomes de download comum de site
+const BACKUP_NAME_RE = /(?:^|[/_.-])(?:backups?|bkp|bak|dumps?|database|db|sql)(?:[_.-]|\d|$)/i;
+// extensao de dump do banco: o nome nao precisa dizer mais nada (backup.sql.gz, x.dump)
+const DUMP_EXT_RE = /\.(?:sql|dump|bak)(?:\.(?:gz|bz2|xz|zip|7z))?$/i;
+// programa para baixar (backup-tool-2.1.tar.gz, backup-buddy-plugin.zip): software, nao dado.
+// Versao curta (2.1, v1.8.2), nunca data (2026.11.24)
+const SOFTWARE_NAME_RE = /(?:^|[_.-])(?:tool|tools|plugin|plugins|script|scripts|manager|app|util|utils|utility|client|cli|agent|setup|installer|kit|addon|extension|release|src|source)(?:[_.-]|$)|[_-]v?\d{1,3}\.\d+(?:\.\d+)*(?:[_.-]|$)/i;
+const archiveStem = (name) => name.replace(/(?:\.(?:tar|zip|tgz|gz|bz2|xz|7z|rar))+$/i, '');
+/** Nome de pacote com cara de copia dos dados do site (backup.zip, db_dump.tgz, x.sql.gz). */
+export const backupName = (name) => DUMP_EXT_RE.test(name) || (BACKUP_NAME_RE.test(archiveStem(name)) && !SOFTWARE_NAME_RE.test(archiveStem(name)));
 const MB = 1_048_576;
 // wp-admin so nos scripts de instalacao (admin-ajax.php e de todo visitante de
 // WordPress); actuator e server-status contam, menos de sondas de saude (abaixo)
@@ -621,7 +679,26 @@ function isExfilRoute(decoded, sensitive) {
   if (!ARCHIVE_RE.test(route)) return false;
   const name = route.slice(route.lastIndexOf('/') + 1);
   // oculto (.d.tgz), com cara de backup/dump (site-backup.zip, db.sql) ou caminho sensivel
-  return sensitive || name.startsWith('.') || BACKUP_NAME_RE.test(name);
+  return sensitive || name.startsWith('.') || backupName(name);
+}
+
+// parametro de busca do site: o visitante digita o que quiser ("como usar UNION
+// SELECT", "curl | bash e seguro?"). Ali SQL e shell nao provam exploracao
+const SEARCH_PARAMS = new Set(['q', 's', 'search', 'busca', 'buscar', 'pesquisa', 'query', 'term', 'termo', 'k', 'keyword', 'keywords']);
+const SEARCH_HINT_RE = /[?&](?:q|s|search|busca|buscar|pesquisa|query|term|termo|k|keywords?)=/i;
+// so estes dependem do texto digitado; os outros (traversal, ssrf...) nao vem de busca
+const SEARCH_LABELS = new Set(['sqli', 'cmd_injection']);
+
+/** O padrao de ataque so aparece no valor de um parametro de busca (?q=, ?busca=)? */
+function onlyInSearch(target, labels) {
+  if (!labels.length || !labels.every((l) => SEARCH_LABELS.has(l)) || !SEARCH_HINT_RE.test(target)) return false;
+  const q = target.indexOf('?');
+  const stripped = target.slice(0, q + 1) + target.slice(q + 1).split('&').map((kv) => {
+    const eq = kv.indexOf('=');
+    return eq > 0 && SEARCH_PARAMS.has(kv.slice(0, eq).toLowerCase()) ? kv.slice(0, eq + 1) : kv;
+  }).join('&');
+  const dec = safeDecode(stripped);
+  return !WEB_ATTACKS.some(([label, re]) => labels.includes(label) && (re.test(dec) || re.test(stripped)));
 }
 
 function normalizeWeb(ev, m) {
@@ -652,6 +729,8 @@ function normalizeWeb(ev, m) {
   if (shellCmd) attacks.push('webshell');
   for (const [label, re] of WEB_ATTACKS) if (re.test(decoded) || (decoded !== target && re.test(target))) attacks.push(label);
   if (!req && request && request !== '-') attacks.push('requisicao_malformada');
+  // SQL ou shell so no texto da busca: sem resposta anormal, nao e exploracao
+  if (!shellCmd && onlyInSearch(target, attacks)) ev.attack_where = 'busca';
   // Log4Shell e Shellshock moram no cabecalho (User-Agent, Referer). So no
   // cabecalho, a resposta 200 da pagina nao prova nada: o alerta de "exploracao
   // com sucesso" nao vale
@@ -793,7 +872,7 @@ function normalizeSyslog(ev, m) {
       const c = classifyCommand(ev.cmd);
       // cron que baixa binario de fora ou abre shell e sinal; cron rotineiro
       // ("run-parts /etc/cron.hourly", backup com tar) e o cron funcionando
-      const strong = c && !['discovery.recon', 'persistence.cron', 'persistence.account', 'collection.archive', 'cred.file_read'].includes(c.type);
+      const strong = c && !['discovery.recon', 'persistence.cron', 'persistence.account', 'collection.archive', 'cred.file_read', 'persistence.service_enable'].includes(c.type);
       applyType(ev, strong ? c.type : 'system.cron', strong ? c.level : 'info');
     }
     return;

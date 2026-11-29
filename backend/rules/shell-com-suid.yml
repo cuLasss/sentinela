@@ -1,0 +1,24 @@
+title: Shell ou binário escondido com bit SUID
+id: shell-com-suid
+status: stable
+description: >
+  Bit SUID ligado numa cópia do shell, num arquivo de /tmp, /var/tmp ou /dev/shm
+  ou num arquivo escondido (nome começando com ponto). Quem roda esse arquivo
+  vira root sem senha: é a porta de volta que o invasor deixa
+  ("cp /bin/bash /var/tmp/.x; chmod 4755 /var/tmp/.x"). Setgid em pasta
+  compartilhada (g+s, 2775) é rotina e não conta.
+case_title: Porta dos fundos para root (shell com SUID)
+level: high
+# sem teto de sessao por chave: administrador nao deixa shell SUID escondido
+stage: escalada
+tags: [attack.privilege_escalation, attack.t1548.001, attack.persistence]
+detection:
+  suid:
+    event_type: privesc.suid_shell
+group-by: [host, user]
+summary: "{user} ligou o bit SUID num shell ou binário escondido em {host}: {cmd}"
+falsepositives:
+  - Ferramenta de laboratório ou CTF montada de propósito (confira com o dono do servidor)
+response:
+  - Apagar o arquivo com SUID e procurar outros (find / -perm -4000 -newer /etc/hostname)
+  - Tratar a conta que rodou o comando como comprometida

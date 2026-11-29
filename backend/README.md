@@ -6,7 +6,7 @@ Node.js 20+ / Express. Lê logs em streaming, detecta com a Guarda, correlaciona
 npm install
 npm run cenario   # gera os cenários sintéticos de demonstração em ../samples
 npm start         # API em http://127.0.0.1:4000 (serve ../frontend/dist se existir)
-npm test          # 116 testes
+npm test          # 128 testes
 ```
 
 ## Mapa
@@ -28,7 +28,7 @@ npm test          # 116 testes
 |---|---|
 | `GET /api/config` · `GET /api/scenarios` · `GET /api/rules` | Configuração pública, cenários de demonstração e regras (com o YAML) |
 | `POST /api/analysis/demo` | Analisa um cenário sintético — o pipeline inteiro roda a cada pedido |
-| `POST /api/analysis` | Upload multipart em streaming (`.log`, `.txt`, `.csv`, `.zip`) |
+| `POST /api/analysis` | Upload multipart em streaming (`.log`, `.txt`, `.csv`, `.json`, `.gz`, `.zip` e logs do sistema sem extensão, como `secure` e `syslog`; o que não for lido aparece nas lacunas) |
 | `GET /api/analysis/:id` | Estado e progresso ao vivo (linhas, eventos de segurança, alertas) |
 | `GET /api/analysis/:id/overview` | O caso inteiro: triagem, funil, casos, alertas, atores, sessões, linha do tempo |
 | `GET /api/analysis/:id/raw?event=ev_00012` | A linha original do arquivo, com vizinhança |

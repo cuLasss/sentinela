@@ -87,7 +87,7 @@ function newActor(ip) {
     // recent: horarios das ultimas 20 falhas (8 em 15 min e a rajada; 20 e robo)
     // lines: as mesmas falhas, uma por linha, com a conta (ritmo e contas da rajada)
     ssh: { failed: 0, invalid_user: 0, root_attempts: 0, probes: 0, users: new Set(), users_overflow: 0, tried: new Set(), accepted: [], recent: [], lines: [], burst_access: false, human_burst: false, retry_access: 0 },
-    web: { requests: 0, status: { '2xx': 0, '3xx': 0, '4xx': 0, '5xx': 0 }, attacks: {}, scans: 0, crawler: 0, ua: {}, ua_sample: null, paths: [], webshell_ok: 0, webshell_sizes: null, webshell_real: null, logins: 0, plugin_posts: 0 },
+    web: { requests: 0, status: { '2xx': 0, '3xx': 0, '4xx': 0, '5xx': 0 }, attacks: {}, scans: 0, crawler: 0, ua: {}, ua_sample: null, paths: [], webshell_ok: 0, webshell_sizes: null, webshell_real: null, logins: 0, plugin_posts: 0, admin: 0, login_page: 0 },
     injection: 0,
     firewall_blocks: 0,
     samples: [],
@@ -209,6 +209,11 @@ export function createActorIndex({ maxActors = 200_000 } = {}) {
             // senha errada no login do site (3xx costuma ser a certa)
             if (t === 'web.login_attempt' && !(ev.http.status >= 300 && ev.http.status < 400)) w.logins += 1;
             else if (t === 'web.plugin_post') w.plugin_posts += 1;
+            // entrou no painel: login que redirecionou ou o admin aberto
+            if (t === 'web.admin_panel' || (t === 'web.login_attempt' && ev.http.status >= 300 && ev.http.status < 400)) w.admin += 1;
+            // a tela de login do WordPress aberta pelo dono conta como varredura; aqui se separa
+            // (e a pagina do proprio plugin, como config.php, respondida com 200)
+            if (t === 'web.scan' && (/\/wp-login\.php$/i.test(ev.http.path.split('?')[0]) || (ev.http.status >= 200 && ev.http.status < 300 && /^\/(?:[\w.-]+\/)?wp-content\/(?:plugins|themes)\//i.test(ev.http.path)))) w.login_page += 1;
             if (t === 'web.scan') {
               w.scans += 1;
               sample(a, ev, t);
@@ -271,6 +276,14 @@ export function createActorIndex({ maxActors = 200_000 } = {}) {
       return Boolean(a) && a.web.requests > a.web.plugin_posts;
     },
 
+    /** Dono do painel: entrou sem errar senha no site, abriu o admin e nao fez nada hostil (a tela de login nao conta como varredura). */
+    panelOwner(ip) {
+      const a = actors.get(ip);
+      if (!a || a.web.logins > 0 || !a.web.admin) return false;
+      const webAttacks = Object.values(a.web.attacks).reduce((s, n) => s + n, 0);
+      return a.ssh.failed === 0 && webAttacks === 0 && a.web.scans === a.web.login_page && a.injection === 0;
+    },
+
     /** O IP nao fez nada hostil no lote (nenhuma senha errada, ataque web, varredura ou injecao). */
     quiet(ip) {
       const a = actors.get(ip);
@@ -279,7 +292,7 @@ export function createActorIndex({ maxActors = 200_000 } = {}) {
       return a.ssh.failed === 0 && a.ssh.invalid_user === 0 && webAttacks === 0 && a.web.scans === 0 && a.injection === 0;
     },
 
-    result({ invaders = new Set(), suspects = new Set(), catchAll = new Set(), shellIps = null } = {}) {
+    result({ invaders = new Set(), suspects = new Set(), catchAll = new Set(), shellIps = null, suspectWhy = new Map() } = {}) {
       const list = [];
       const byRole = { invasor: 0, suspeito: 0, atacante: 0, ruido: 0, crawler: 0, legitimo: 0, normal: 0 };
       for (const a of actors.values()) {
@@ -311,6 +324,7 @@ export function createActorIndex({ maxActors = 200_000 } = {}) {
           r.role = 'suspeito';
           r.score = 5_000 + r.score;
         }
+        a.suspect_why = r.role === 'suspeito' ? suspectWhy.get(a.ip) ?? null : null;
         a.role = r.role;
         a.score = r.score;
         byRole[r.role] += 1;
@@ -347,6 +361,8 @@ export function createActorIndex({ maxActors = 200_000 } = {}) {
         injection: a.injection,
         firewall_blocks: a.firewall_blocks,
         samples: a.samples,
+        // por que o motor deixou como suspeito (e nao invasor): a tela pede confirmacao
+        suspect_why: a.suspect_why ?? null,
       });
       return {
         total: actors.size,
