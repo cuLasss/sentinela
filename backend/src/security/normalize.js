@@ -48,6 +48,7 @@ export const EVENT_TYPES = {
   'collection.archive': { family: 'execucao', stage: 'exfiltracao', mitre: ['T1560.001'], label: 'Dados reunidos em arquivo compactado' },
   'persistence.account': { family: 'persistencia', stage: 'persistencia', mitre: ['T1136.001'], label: 'Conta local criada' },
   'privesc.uid0_account': { family: 'persistencia', stage: 'escalada', mitre: ['T1136.001', 'T1078.003'], label: 'Conta criada com UID 0 (root duplicado)' },
+  'privesc.uid0_session': { family: 'persistencia', stage: 'escalada', mitre: ['T1078.003'], label: 'Sessão aberta numa conta com UID 0 que não é o root' },
   'privesc.sudo_group': { family: 'persistencia', stage: 'escalada', mitre: ['T1098'], label: 'Usuário adicionado ao grupo sudo' },
   'persistence.ssh_key': { family: 'persistencia', stage: 'persistencia', mitre: ['T1098.004'], label: 'Chave SSH autorizada alterada' },
   'persistence.cron': { family: 'persistencia', stage: 'persistencia', mitre: ['T1053.003'], label: 'Agendamento (cron) alterado' },
@@ -134,7 +135,8 @@ const SSH_RULES = [
   [sshRe(String.raw`^Disconnected from (?:(?:invalid|authenticating) user <U> |user <U> )?(\S+) port (\d+)(?: \[preauth\])?$`), (m) => ({ type: 'auth.ssh.disconnect', user: m[1] || m[2] || null, src_ip: m[3], src_port: +m[4], level: 'info' })],
   [/^(?:error: )?(?:kex_exchange_identification|Did not receive identification string from (\S+)|banner exchange: Connection from (\S+)|Unable to negotiate with (\S+))/, (m) => ({ type: 'net.ssh.probe', src_ip: m[1] ?? m[2] ?? m[3] ?? null, level: 'info' })],
   [/pam_unix\(sshd:auth\): authentication failure;.*?rhost=(\S+)(?:\s+user=(\S+))?/, (m) => ({ type: 'auth.pam_fail', src_ip: m[1], user: m[2] ?? null, level: 'warning' })],
-  [/pam_unix\(sshd:session\): session opened for user (\S+?)(?:\(uid=\d+\))?(?: by|$)/, (m) => ({ type: 'auth.session.opened', user: m[1], level: 'info' })],
+  // conta que nao e o root abrindo sessao com uid=0: o root duplicado sendo usado
+  [/pam_unix\(sshd:session\): session opened for user (\S+?)(?:\(uid=(\d+)\))?(?: by|$)/, (m) => (m[2] === '0' && m[1] !== 'root' ? { type: 'privesc.uid0_session', user: m[1], target_user: m[1], level: 'err' } : { type: 'auth.session.opened', user: m[1], level: 'info' })],
   [/pam_unix\(sshd:session\): session closed for user (\S+)/, (m) => ({ type: 'auth.session.closed', user: m[1], level: 'info' })],
   [/^Server listening on/, () => ({ type: 'system.service', level: 'info' })],
 ];
@@ -163,7 +165,8 @@ const CMD_RULES = [
   // shell reverso: a conexao de volta para o invasor. "bash -i" sozinho e um admin
   // abrindo um shell; so conta com redirecionamento para a rede
   { type: 'exec.reverse_shell', re: /\/dev\/(?:tcp|udp)\/|\bn(?:c|cat|etcat)\b[^|;\n]*(?:\s-\w*[ec]\w*\s|\s--(?:exec|sh-exec|lua-exec)\b)|\bbash\s+-i\b[^\n]*(?:>&|<&)|socket\.socket\(|\bIO::Socket::INET\b|\bperl\b[^\n]*\bsocket\s*\(|\bsocat\b[^\n]*\bexec:|\bfsockopen\s*\(|\bTCPSocket\.(?:open|new)\b|\bmkfifo\b[\s\S]*\bnc\b/i, level: 'err' },
-  { type: 'privesc.uid0_account', re: /\b(?:useradd|adduser|usermod)\b[^\n]*(?:\s-o\b[^\n]*\s-u\s*0\b|\s-u\s*0\b)/i, level: 'err' },
+  // -u 0, -u0, --uid 0, --uid=0 e o -u dentro de opcoes juntas (-ou0, -mou 0)
+  { type: 'privesc.uid0_account', re: /\b(?:useradd|adduser|usermod)\b[^\n]*(?:\s-[a-zA-Z]*u\s*0+\b|\s--uid(?:\s+|=)0+\b)/, level: 'err' },
   // ESCREVER no /etc/ld.so.preload: a biblioteca entra em todo programa (rootkit
   // de usuario). Admin nao usa; ler (cat) nao conta
   { type: 'persistence.ld_preload', re: /(?:>>?\s*|\btee\b[^\n]*\s|\b(?:cp|mv|install|ln)\b[^\n]*\s|\bsed\s+-i\b[^\n]*\s)\/etc\/ld\.so\.preload\b/i, level: 'err' },
@@ -175,8 +178,10 @@ const CMD_RULES = [
   // propria aplicacao (truncate /var/log/app/debug.log, saida de script para
   // /var/log/app.log) e manutencao; journald so com corte para segundos/poucos KB.
   // "rm" sem opcao tambem apaga (rm /var/log/auth.log.1), e o historico do shell
-  // apontado para /dev/null e o mesmo que "history -c" para sempre
-  { type: 'defense.log_tamper', re: /(?:\bsed\s+-i\b|\btruncate\b|\bshred\b|(?:^|[;&|(]\s*|\s-c\s+['"]?)(?:\S*\/)?rm\s|>\s*)[^\n]*\/var\/log\/(?:auth\.log|secure|syslog|messages|wtmp|btmp|lastlog|faillog|kern\.log|audit\/|journal\/)|\bhistory\s+-c\b|\bunset\s+HISTFILE\b|\bHISTSIZE=0\b|\bHISTFILE=\/dev\/null\b|\bln\s+-\w*s\w*\s+\/dev\/null\s+\S*_history\b|(?:(?:^|[;&|(]\s*)(?:\S*\/)?rm\s|\bshred\b|\btruncate\b)[^\n]*\/\.(?:bash|zsh|sh)_history\b|\bjournalctl\b[^\n]*--vacuum-(?:time=\d+s\b|size=\d+[kb]?\b|files=1\b)/i, level: 'err' },
+  // apontado para /dev/null e o mesmo que "history -c" para sempre. cp, mv e
+  // install so contam com o log do sistema como DESTINO (o ultimo argumento): e
+  // a copia limpa por cima do log; copiar o log para outro lugar e leitura
+  { type: 'defense.log_tamper', re: /(?:\bsed\s+-i\b|\btruncate\b|\bshred\b|(?:^|[;&|(]\s*|\s-c\s+['"]?)(?:\S*\/)?rm\s|>\s*)[^\n]*\/var\/log\/(?:auth\.log|secure|syslog|messages|wtmp|btmp|lastlog|faillog|kern\.log|audit\/|journal\/)|\b(?:cp|mv|install)\s[^\n;&|]*\s\/var\/log\/(?:auth\.log|secure|syslog|messages|wtmp|btmp|lastlog|faillog|kern\.log)['"]?\s*(?:$|[;&|)])|\bhistory\s+-c\b|\bunset\s+HISTFILE\b|\bHISTSIZE=0\b|\bHISTFILE=\/dev\/null\b|\bln\s+-\w*s\w*\s+\/dev\/null\s+\S*_history\b|(?:(?:^|[;&|(]\s*)(?:\S*\/)?rm\s|\bshred\b|\btruncate\b)[^\n]*\/\.(?:bash|zsh|sh)_history\b|\bjournalctl\b[^\n]*--vacuum-(?:time=\d+s\b|size=\d+[kb]?\b|files=1\b)/i, level: 'err' },
   { type: 'defense.firewall_off', re: /\bufw\s+disable\b|\biptables\s+-F\b|\bsystemctl\s+(?:stop|disable)\s+(?:ufw|firewalld|fail2ban|auditd)\b/i, level: 'err' },
   // parar quem grava o log (rsyslog, journald): o que vem depois nao fica registrado.
   // Reiniciar (restart/reload) e rotina e nao casa
@@ -224,7 +229,8 @@ export function createdAccount(cmd) {
   // do proprio useradd ate o fim DESSE comando ("useradd -m bob && echo bob:x | chpasswd")
   const at = s.search(/\b(?:useradd|adduser|usermod)\b/i);
   const tokens = (at >= 0 ? s.slice(at) : s).split(/\s*(?:&&|\|\|?|;)\s*/)[0].trim().split(/\s+/);
-  const takesValue = /^-[ugGdskcepKZ]$/; // opcoes do useradd que consomem o proximo argumento
+  // opcoes do useradd/usermod que consomem o proximo argumento (curtas e longas sem "=")
+  const takesValue = /^(?:-[ugGdskcepKZ]|--(?:uid|gid|groups|home|home-dir|shell|comment|expiredate|inactive|key|password|root|prefix|skel|selinux-user))$/;
   let name = null;
   for (let i = 1; i < tokens.length; i++) {
     const tk = tokens[i];
@@ -283,6 +289,8 @@ const OTHER_PROGRAMS = [
   { prog: /^(useradd|adduser)$/, re: /new user: name=([^,\s]+),\s*UID=(\d+)/, map: (m) => ({ type: Number(m[2]) === 0 ? 'privesc.uid0_account' : 'persistence.account', user: m[1], target_user: m[1], uid: Number(m[2]), level: Number(m[2]) === 0 ? 'err' : 'warning' }) },
   // "adm" so da leitura de log (ferramentas de monitoramento entram nele): nao e admin
   { prog: /^(usermod|gpasswd)$/, re: /add '([^']+)' to (?:shadow )?group '(sudo|wheel|root|admin)'/, map: (m) => ({ type: 'privesc.sudo_group', user: m[1], target_user: m[1], level: 'err' }) },
+  // conta que ja existia virando root duplicado: "change user 'backup' UID from '34' to '0'"
+  { prog: /^usermod$/, re: /change user '([^']+)' UID from '\d+' to '0+'/, map: (m) => ({ type: 'privesc.uid0_account', user: m[1], target_user: m[1], uid: 0, level: 'err' }) },
   { prog: /^(passwd|chpasswd|chage)$/, re: /password changed for (\S+)/, map: (m) => (m[1] === 'root' ? { type: 'account.root_password', user: m[1], level: 'warning' } : { type: 'account.password_change', user: m[1], level: 'warning' }) },
   { prog: /^systemd-logind$/, re: /New session (\S+) of user (\S+?)\.?$/, map: (m) => ({ type: 'auth.session.opened', user: m[2], session: m[1], level: 'info' }) },
   { prog: /^systemd-logind$/, re: /Removed session (\S+?)\.?$/, map: (m) => ({ type: 'auth.session.closed', session: m[1], level: 'info' }) },

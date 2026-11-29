@@ -12,6 +12,8 @@ prova_acesso: com_outro
 level: high
 # numa sessao por chave, de um IP sem nenhum sinal de ataque: rotina de admin
 teto_sessao_por_chave: medium
+# a conta da colega criada pelo admin, por chave, e usada depois
+titulo_rotina: Conta nova usada
 stage: persistencia
 tags: [attack.persistence, attack.t1136.001, attack.t1078]
 detection:

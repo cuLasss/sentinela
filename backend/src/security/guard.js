@@ -30,8 +30,15 @@
  *   teto_sessao_por_chave: nivel maximo quando tudo aconteceu numa sessao por
  *                chave, de um IP sem nenhum sinal de ataque (rotina de admin);
  *                nao vale se a sessao fez o que admin nao faz (ver hostileOf no motor)
+ *   titulo_rotina: titulo do alerta quando o teto_sessao_por_chave vale
  *   teto_dono_do_painel: nivel maximo quando todo IP do alerta entrou no painel
  *                do site sem errar senha e nao fez nada hostil (plugin do dono)
+ *   teto_dono_da_conta: nivel maximo quando quem entrou ja tinha entrado nessa
+ *                conta antes, do mesmo IP, e quase nao errou (o dono no meio do ataque)
+ *   nivel_robo_no_root: nivel quando as falhas antes do login foram todas no
+ *                root, em ritmo de maquina, e o login aceito foi como root
+ *   teto_sem_ataque_sistematico: nivel maximo quando nenhum IP do alerta atacou
+ *                de forma sistematica (o recado para a IA sozinho e tentativa)
  *   falsepositives, response
  *
  * Nivel critical e PROVA: so regra que confirma o incidente sozinha (acesso do
@@ -211,8 +218,12 @@ function capOf(doc, where, key = 'teto_sessao_por_chave') {
 // Sinal de ROBO numa rajada de senhas erradas antes do login. Sem nenhum deles e
 // o dono errando a propria senha: uma conta so, ritmo de gente, poucas falhas.
 // Ritmo: depois de cada senha errada o PAM segura ~2 s e a pessoa digita de
-// novo; gente leva 5 s ou mais por tentativa (o admin do juri 4: uma a cada 8 s)
+// novo; gente leva 5 s ou mais por tentativa (um admin real: uma a cada 8 s)
 export const ROBOT = { users: 2, medianGapMs: 5_000, fails: 20 };
+
+// O dono da conta no meio de um ataque: ja entrou nela antes, do mesmo IP, e
+// errou no maximo isto no lote inteiro
+export const KNOWN_OWNER = { maxFails: 2 };
 
 const medianOf = (list) => {
   if (!list.length) return null;
@@ -262,7 +273,7 @@ function burstStats(q, total) {
   const robot = users.size >= ROBOT.users || (median !== null && median < ROBOT.medianGapMs) || total >= ROBOT.fails;
   // por conta: no fim do lote, decide se e um escritorio atras do mesmo IP
   const per_user = robot && users.size >= 2 ? perUserFails(q.map((e) => ({ user: e.user, ts: e.ts_ms, w: weight(e), invalid: Boolean(e.invalid_user) }))) : null;
-  return { users: users.size, median_gap_ms: median, fails: total, robot, per_user };
+  return { users: users.size, user: users.size === 1 ? [...users][0] : null, median_gap_ms: median, fails: total, robot, per_user };
 }
 
 export function compileRule(doc, source = 'regra') {
@@ -336,8 +347,15 @@ export function compileRule(doc, source = 'regra') {
     caseTitle: doc.case_title ? String(doc.case_title) : null,
     accessProof: ['sempre', 'com_outro', 'suspeita'].includes(doc.prova_acesso) ? doc.prova_acesso : null,
     cap: capOf(doc, where),
+    routineTitle: doc.titulo_rotina ? String(doc.titulo_rotina) : null,
     // forca bruta sem sinal de robo e sem pos-invasao: cai para este nivel
     humanCap: capOf(doc, where, 'teto_sem_sinal_de_robo'),
+    // robo no root (todas as falhas no root, ritmo de maquina): sobe para este nivel
+    robotRootLevel: capOf(doc, where, 'nivel_robo_no_root'),
+    // quem entrou ja entrava nessa conta, do mesmo IP, e quase nao errou: cai para este nivel
+    accountOwnerCap: capOf(doc, where, 'teto_dono_da_conta'),
+    // nenhum IP do alerta atacou de forma sistematica: cai para este nivel
+    loneCap: capOf(doc, where, 'teto_sem_ataque_sistematico'),
     // IP que tambem navegou no site como gente: cai para este nivel
     browseCap: capOf(doc, where, 'teto_se_navegou'),
     // o dono do painel (entrou sem errar senha, navegou no admin, nada hostil): cai para este nivel
@@ -602,7 +620,7 @@ export function createGuard(rules = loadRules()) {
       // espalhadas: a rajada curta e de outra regra; aqui e a forca bruta lenta
       const spread = st.q.length ? st.q.at(-1).ts_ms - st.q[0].ts_ms : 0;
       if (st.w >= need && st.w <= most && st.q.length && spread >= c.minSpan) {
-        const burst = rule.humanCap ? burstStats(st.q, st.w) : undefined;
+        const burst = rule.humanCap || rule.robotRootLevel ? burstStats(st.q, st.w) : undefined;
         raise(rule, g, ev, { count: st.w + 1, seed: [...st.q.slice(0, EVIDENCE_HEAD - 1), st.q.at(-1)], vars: { a_count: st.w, gap: fmtSpan(ev.ts_ms - st.q.at(-1).ts_ms), spread: fmtSpan(spread), burst } });
         reset(st);
       }
@@ -632,10 +650,10 @@ export function createGuard(rules = loadRules()) {
      * devolve com 200 para qualquer caminho, como um SPA). Alerta que so se
      * sustenta num 200 desse tamanho nao prova execucao e cai para baixa.
      */
-    end({ catchAll = new Set(), cleanLogins = null, busyLogins = null, browsed = null, shells = null, successOf = null, exploits = null, panelOwner = null } = {}) {
-      const suppressed = alerts.map(finalizeAlert).map((al) => capSearch(raiseAbnormal(requireExecution(suppressCatchAll(al, catchAll), shells), exploits)));
-      const capped = cleanLogins ? capCleanSessions(suppressed, cleanLogins) : suppressed;
-      const finalized = capPanelOwner(capBrowsing(capHumanBursts(capped, busyLogins, successOf), browsed), panelOwner).map(raiseSelfErase);
+    end({ catchAll = new Set(), cleanLogins = null, quietLogins = null, busyLogins = null, browsed = null, shells = null, successOf = null, exploits = null, panelOwner = null, knownOwner = null, systematic = null } = {}) {
+      const suppressed = alerts.map(finalizeAlert).map((al) => capLone(raiseRobotRoot(capSearch(raiseAbnormal(requireExecution(suppressCatchAll(al, catchAll), shells), exploits))), systematic));
+      const capped = cleanLogins ? capCleanSessions(suppressed, cleanLogins, quietLogins) : suppressed;
+      const finalized = capKnownOwner(capPanelOwner(capBrowsing(capHumanBursts(capped, busyLogins, successOf), browsed), panelOwner), knownOwner).map(raiseSelfErase);
       return { alerts: finalized, cases: buildCases(finalized), by_rule: summarizeByRule(finalized), dropped, catch_all: [...catchAll], suspects: suspectIps(finalized) };
     },
   };
@@ -698,9 +716,13 @@ function finalizeAlert(a) {
     case_title: r.caseTitle,
     access_proof: r.accessProof,
     cap: r.cap,
+    routine_title: r.routineTitle,
     human_cap: r.humanCap,
     browse_cap: r.browseCap,
     owner_cap: r.ownerCap,
+    account_owner_cap: r.accountOwnerCap,
+    robot_root_level: r.robotRootLevel,
+    lone_cap: r.loneCap,
     burst: a.vars.burst ?? null,
   };
 }
@@ -768,29 +790,94 @@ function capBrowsing(alerts, browsed) {
 // nesse caso (teto_sessao_por_chave) e o alerta fica na fila de triagem. O que
 // so invasor faz (UID 0, shell reverso) nao tem teto e "suja" a sessao inteira:
 // ai nada dela e rebaixado. Chave roubada e o risco aceito: a tela ainda mostra
-// a sessao como suspeita, so nao como caso aberto
-const sessionCommands = (al) => al.evidence.filter((e) => e.via === 'sudo');
+// a sessao como suspeita, so nao como caso aberto.
+// Linha ligada a uma sessao: o comando do sudo e a linha que o useradd escreveu
+const sessionLines = (al) => al.evidence.filter((e) => e.login_ids?.length);
+const UID0 = new Set(['privesc.uid0_account', 'privesc.uid0_session']);
 
-function capCleanSessions(alerts, clean) {
+/**
+ * `clean`: sessoes por chave de IP limpo (onde o comando rodou). `quiet`: sessoes
+ * de IP sem sinal de ataque, por qualquer metodo — basta para o LOGIN que o
+ * alerta cita (a colega entrando com a senha nova na conta que o admin criou).
+ */
+function capCleanSessions(alerts, clean, quiet = clean) {
   const tainted = new Set();
   for (const al of alerts) {
     if (al.cap || SEVERITY_RANK[al.severity] < SEVERITY_RANK.alta) continue;
-    for (const e of sessionCommands(al)) for (const id of e.login_ids ?? []) tainted.add(id);
+    for (const e of sessionLines(al)) for (const id of e.login_ids) tainted.add(id);
   }
   return alerts.map((al) => {
     if (!al.cap || SEVERITY_RANK[al.severity] <= SEVERITY_RANK[al.cap]) return al;
     // todo comando do alerta veio de sudo numa sessao conhecida (cron e web shell nao)
     const cmds = al.evidence.filter((e) => e.via);
     if (!cmds.length || cmds.some((e) => e.via !== 'sudo' || !e.login_ids?.length)) return al;
-    const ids = [...cmds.flatMap((e) => e.login_ids), ...al.evidence.filter((e) => e.login_id).map((e) => e.login_id)];
-    if (!ids.every((id) => clean.has(id) && !tainted.has(id))) return al;
+    // conta com UID 0 nao e rotina em sessao nenhuma
+    if (al.evidence.some((e) => UID0.has(e.event_type) || UID0.has(e.cmd_type))) return al;
+    const ran = [...cmds, ...sessionLines(al)].flatMap((e) => e.login_ids);
+    const logins = al.evidence.filter((e) => e.login_id).map((e) => e.login_id);
+    if (!ran.every((id) => clean.has(id) && !tainted.has(id)) || !logins.every((id) => (clean.has(id) || quiet.has(id)) && !tainted.has(id))) return al;
     return {
       ...al,
       severity: al.cap,
       capped: 'sessao_por_chave',
+      ...(al.routine_title ? { title: al.routine_title, case_title: al.routine_title } : {}),
       reason: `${al.reason} — numa sessão aberta por chave, de um IP sem nenhum sinal de ataque: provável rotina de administrador (confira com o dono da conta)`,
     };
   });
+}
+
+// ─────────────────── o dono da conta entrando no meio do ataque ───────────────
+// Muitos IPs errando senha numa conta, e o IP que JA tinha entrado nela antes,
+// no mesmo lote e sem comando suspeito, erra uma ou duas vezes e entra: e o dono
+// digitando no meio do ataque, nao o robo. O ataque segue no caso; o IP dele
+// fica suspeito e fora da lista de bloqueio (confirme com ele antes)
+function capKnownOwner(alerts, knownOwner) {
+  if (!knownOwner) return alerts;
+  return alerts.map((al) => {
+    if (!al.account_owner_cap || al.suppressed || SEVERITY_RANK[al.severity] <= SEVERITY_RANK[al.account_owner_cap]) return al;
+    const access = [...al.evidence].reverse().find((e) => ACCEPTED.has(e.event_type));
+    const known = access?.src_ip && access.user ? knownOwner(access.src_ip, access.user, access.ts_ms) : null;
+    if (!known) return al;
+    const n = known.fails;
+    return {
+      ...al,
+      severity: al.account_owner_cap,
+      access_proof: 'suspeita',
+      capped: 'dono_da_conta',
+      owner_ip: access.src_ip,
+      case_title: 'Força bruta distribuída contra uma conta (o login veio do IP de sempre dela)',
+      reason: `${al.reason} — ${access.src_ip} já tinha entrado como ${access.user} antes, neste mesmo log, e errou a senha só ${n} ${n === 1 ? 'vez' : 'vezes'}: provável o dono da conta digitando no meio do ataque (confirme com ele antes de bloquear)`,
+    };
+  });
+}
+
+// ─────────────────────── sinal que sozinho e so tentativa ─────────────────────
+// O recado para a IA no User-Agent, de um IP que nao fez mais nada sistematico
+// (nem senhas, nem varredura, nem ataque web): tentativa, fica na fila. Com o
+// ataque ao lado, o mesmo recado e parte da historia e abre o caso
+function capLone(al, systematic) {
+  if (!systematic || !al.lone_cap || al.suppressed || SEVERITY_RANK[al.severity] <= SEVERITY_RANK[al.lone_cap]) return al;
+  const ips = [...new Set(al.evidence.map((e) => e.src_ip).filter(Boolean))];
+  if (!ips.length || ips.some((ip) => systematic(ip))) return al;
+  return { ...al, severity: al.lone_cap, capped: 'sem_ataque_sistematico', reason: `${al.reason} — o IP não fez mais nada sistemático (senhas, varredura ou ataque ao site): tentativa, fica na fila` };
+}
+
+// ─────────────────────────── robo que acertou o root ─────────────────────────
+// Poucas senhas erradas (3 a 7) costumam ser o dono digitando. Todas no root,
+// uma a cada menos de 5 s, e o login aceito como root: e maquina, nao gente
+function raiseRobotRoot(al) {
+  if (!al.robot_root_level || !al.burst || al.suppressed) return al;
+  const b = al.burst;
+  const access = [...al.evidence].reverse().find((e) => ACCEPTED.has(e.event_type));
+  if (b.user !== 'root' || access?.user !== 'root' || b.median_gap_ms === null || b.median_gap_ms >= ROBOT.medianGapMs) return al;
+  return {
+    ...al,
+    severity: al.robot_root_level,
+    access_proof: 'sempre',
+    case_title: 'Invasão por força bruta SSH no root',
+    raised: 'robo_no_root',
+    reason: `${al.reason} — todas as senhas erradas no root, uma a cada ~${fmtSpan(b.median_gap_ms)}: ritmo de máquina, não o dono digitando`,
+  };
 }
 
 // ─────────────────────── dono do painel instalando plugin ─────────────────────
@@ -1035,7 +1122,10 @@ function buildCases(alerts) {
     const lead = [...members].sort((x, y) => SEVERITY_RANK[y.severity] - SEVERITY_RANK[x.severity] || x.first_ts.localeCompare(y.first_ts))[0];
     const evidence = [...new Set(members.flatMap((m) => m.evidence))].sort((x, y) => x.ts_ms - y.ts_ms);
     const stages = STAGES.filter((s) => members.some((m) => m.stages.includes(s)));
-    const ips = [...new Set(evidence.map((e) => e.src_ip).filter(Boolean))];
+    // o dono da conta que entrou no meio do ataque (capKnownOwner): fora da lista
+    // de IPs do caso (que vira bloqueio), em "confirme antes de bloquear"
+    const owners = new Set(members.filter((m) => m.capped === 'dono_da_conta' && m.owner_ip).map((m) => m.owner_ip));
+    const ips = [...new Set(evidence.map((e) => e.src_ip).filter((ip) => ip && !owners.has(ip)))];
     // conta ENVOLVIDA = entrou, foi criada ou executou algo; nome so tentado num
     // login que falhou e lista do robo, nao conta afetada
     const tried = new Set(['auth.ssh.failed', 'auth.ssh.invalid_user', 'auth.ssh.max_attempts', 'auth.pam_fail', 'auth.ssh.preauth_close']);
@@ -1055,7 +1145,7 @@ function buildCases(alerts) {
       lead_alert: lead.id,
       stages,
       mitre: [...new Set(members.flatMap((m) => m.mitre))],
-      entities: { ips, users, hosts, logins, iocs: iocList, access_ips: accessIps },
+      entities: { ips, users, hosts, logins, iocs: iocList, access_ips: accessIps.filter((ip) => !owners.has(ip)), ...(owners.size ? { ambiguous_ips: [...owners] } : {}) },
       evidence: evidence.slice(0, 80),
       headline: members.filter((m) => SEVERITY_RANK[m.severity] >= SEVERITY_RANK.media).map((m) => m.reason),
     });

@@ -150,7 +150,7 @@ function Hero({ onLive }) {
             código aberto (MIT)
           </a>
           <span aria-hidden="true">·</span>
-          <span>128 testes automatizados</span>
+          <span>148 testes automatizados</span>
         </p>
       </div>
       <button type="button" className="ld-down" onClick={() => scrollToId('testar')} aria-label="Ir para o teste">
@@ -550,7 +550,7 @@ function Start({ onLive, onTool, notify }) {
           </article>
         </div>
         <p className="ld-repo">
-          <Icon name="book" size={18} /> Código aberto (MIT), regras em YAML e 128 testes:{' '}
+          <Icon name="book" size={18} /> Código aberto (MIT), regras em YAML e 148 testes:{' '}
           <a href={REPO} target="_blank" rel="noopener noreferrer">
             github.com/cuLasss/sentinela
           </a>

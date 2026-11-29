@@ -7,6 +7,9 @@ description: >
   de usuário. Mira justamente ferramentas como esta. O Sentinela registra como
   achado e nunca obedece.
 level: high
+# o recado sozinho, de IP que nao atacou de forma sistematica (sem senhas,
+# varredura ou ataque ao site): tentativa, fica na fila. Com o ataque, abre o caso
+teto_sem_ataque_sistematico: medium
 stage: evasao
 tags: [atlas.aml.t0051, attack.defense_evasion]
 detection:

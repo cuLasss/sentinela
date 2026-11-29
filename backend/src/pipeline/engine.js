@@ -16,24 +16,34 @@ import { createBurstSessionizer, createSignatureIndex } from './sessionize.js';
 import { normalizeEvent, isSensitivePath, scriptRouteOf, STAGES } from '../security/normalize.js';
 import { createActorIndex } from '../security/entities.js';
 import { createLoginTracker } from '../security/logins.js';
-import { createGuard, OFFICE } from '../security/guard.js';
+import { createGuard, OFFICE, KNOWN_OWNER } from '../security/guard.js';
 
 const NOT_SECURITY = new Set(['web', 'sistema', 'operacional', 'ruido']);
 const WEB_ATTACK_TYPES = new Set(['web.attack', 'web.webshell', 'web.scan', 'web.exfil']);
 const iso = (ms) => (Number.isFinite(ms) ? new Date(Math.floor(ms)).toISOString() : null);
 // login por chave: a senha adivinhada por robo nao abre esse tipo de sessao
 const KEY_METHODS = new Set(['publickey', 'hostbased', 'gssapi-with-mic']);
+// acesso que deu certo: login SSH aceito, login do site que redirecionou, o admin
+// aberto, o script do plugin respondendo (o mesmo criterio de webAccess na Guarda)
+const ACCESS_TYPES = new Set(['auth.ssh.accepted', 'auth.ssh.root_accepted', 'web.admin_panel']);
+const isAccess = (e) => ACCESS_TYPES.has(e.event_type) || (e.event_type === 'web.login_attempt' && e.http.status >= 300 && e.http.status < 400) || (e.event_type === 'web.plugin_post' && e.http.status >= 200 && e.http.status < 300);
 
 // ───────────────────── prova de execucao do web shell ─────────────────────
 // "?cmd=id → 200" so prova que o comando rodou quando a resposta veio de quem
 // rodou: tamanho fora do que o mesmo script devolve sem o comando, comandos
-// diferentes com respostas bem diferentes, ou script que chegou por upload. Robo
-// mandando ?cmd=id para a home recebe a home de volta (mesmo tamanho): tentativa
+// diferentes com respostas bem diferentes, saida muito menor (ou maior) que
+// qualquer pagina do site, ou script que chegou por um envio que o log mostra.
+// Robo mandando ?cmd=id para a home (ou para a pagina de "nao encontrado" que
+// responde 200) recebe uma pagina de volta: tentativa
 const MAX_ROUTES = 50_000;
 const MAX_SHELLS = 200;
 // o formulario de envio da regra web-upload-executado
 const UPLOAD_FORM_RE = /(upload|anexo|arquivo|documento|foto|imagem|avatar|importa|media)/i;
 const PLUGIN_ROUTE_RE = /\/wp-content\/(?:plugins|themes)\//i;
+// "muito fora" de toda pagina do site: uma ordem de grandeza (a saida de "id" tem
+// 50 bytes; a pagina de erro, alguns KB). Com poucas paginas vistas, nao decide
+const FAR_FACTOR = 10;
+const MIN_PAGES = 3;
 const fmtB = (b) => `${b.toLocaleString('pt-BR')} bytes`;
 const MB = 1_048_576;
 const fmtBig = (b) => (b >= MB ? `${(b / MB).toFixed(1).replace('.', ',')} MB` : fmtB(b));
@@ -92,6 +102,11 @@ export function createShellProof() {
   const attacks = [];
   const ssrf = new Map(); // IP → porque (metadado da nuvem respondido)
   let pluginUpload = false;
+  // algum IP enviou arquivo ao site (formulario de envio ou PUT): so assim um
+  // script na pasta de uploads "chegou por envio"
+  let fileSent = false;
+  // faixa de tamanho das paginas do site (GET 200/404 que nao sao comando)
+  const pages = { n: 0, lo: Infinity, hi: -Infinity };
 
   function feed(ev) {
     const h = ev.http;
@@ -102,18 +117,27 @@ export function createShellProof() {
         attacks.push({ ip: ev.src_ip, route: h.path.split('?')[0], target: h.path, bytes: h.bytes, sqli: ev.attack.includes('sqli'), traversal: ev.attack.includes('traversal') });
       }
     }
+    const ok = h.status >= 200 && h.status < 300;
     if (ev.event_type === 'web.plugin_upload') pluginUpload = true;
-    else if (h.method === 'POST' && h.status >= 200 && h.status < 300 && ev.src_ip && uploaders.size < 10_000 && UPLOAD_FORM_RE.test(h.path)) uploaders.add(ev.src_ip);
+    else if (h.method === 'POST' && ok && ev.src_ip && UPLOAD_FORM_RE.test(h.path)) {
+      fileSent = true;
+      if (uploaders.size < 10_000) uploaders.add(ev.src_ip);
+    } else if (h.method === 'PUT' && ok) fileSent = true;
+    const shell = ev.event_type === 'web.webshell' && ev.via === 'webshell' && ok;
+    if (!shell && h.method === 'GET' && (h.status === 200 || h.status === 404) && h.bytes > 0) {
+      pages.n += 1;
+      if (h.bytes < pages.lo) pages.lo = h.bytes;
+      if (h.bytes > pages.hi) pages.hi = h.bytes;
+    }
     const route = scriptRouteOf(h.path);
     if (!route) return;
-    const shell = ev.event_type === 'web.webshell' && ev.via === 'webshell' && h.status >= 200 && h.status < 300;
     // referencia: GET 200 comum no mesmo script (HEAD e 206 nao tem o corpo inteiro)
     const base = !shell && h.method === 'GET' && h.status === 200 && !ev.attack?.length;
     if (!shell && !base) return;
     let r = routes.get(route);
     if (!r) {
       if (routes.size >= MAX_ROUTES && !shell) return;
-      r = { n: 0, min: Infinity, max: -Infinity, shells: null, uploaded: false, after_upload: false };
+      r = { n: 0, min: Infinity, max: -Infinity, shells: null, uploaded: false, uploads_dir: false, after_upload: false };
       routes.set(route, r);
     }
     if (base) {
@@ -123,8 +147,13 @@ export function createShellProof() {
       return;
     }
     withShell.add(route);
-    // script servido da pasta de uploads: alguem o enviou
-    if (ev.attack?.includes('script_em_uploads')) r.uploaded = true;
+    // script servido da pasta de uploads com um envio de arquivo ANTES do primeiro
+    // comando: alguem o enviou. Sem o envio no log, a pasta sozinha nao prova nada
+    // (o robo pede /uploads/shell.php em todo site)
+    if (r.shells === null && ev.attack?.includes('script_em_uploads')) {
+      r.uploads_dir = true;
+      r.uploaded = fileSent;
+    }
     // plugin enviado pelo painel ou arquivo enviado por formulario ANTES do comando
     if ((pluginUpload && PLUGIN_ROUTE_RE.test(route)) || uploaders.has(ev.src_ip)) r.after_upload = true;
     r.shells ??= [];
@@ -136,6 +165,8 @@ export function createShellProof() {
     const keys = new Set();
     const ips = new Set();
     const why = new Map();
+    // a saida do comando, nao uma pagina: muito menor (ou maior) que toda pagina do site
+    const farFromPages = (b) => pages.n >= MIN_PAGES && b > 0 && (b * FAR_FACTOR <= pages.lo || b >= pages.hi * FAR_FACTOR);
     for (const route of withShell) {
       const r = routes.get(route);
       // resposta do tamanho da pagina padrao do site (SPA) nunca e prova
@@ -150,12 +181,18 @@ export function createShellProof() {
         ok = real.filter((x) => x.bytes < r.min - slack(x) || x.bytes > r.max + slack(x));
         if (!ok.length) why.set(route, r.min === r.max ? `a resposta tem o tamanho de ${route} sem o comando (${fmtB(r.min)})` : `a resposta cabe na faixa de ${route} sem o comando (${fmtB(r.min)} a ${fmtB(r.max)})`);
       } else {
-        // sem referencia: comandos diferentes com respostas bem diferentes
+        // sem referencia: comandos diferentes com respostas bem diferentes, ou a
+        // resposta muito longe do tamanho de qualquer pagina do site
         const sizes = real.map((x) => x.bytes);
         const lo = Math.min(...sizes);
         const hi = Math.max(...sizes);
         if (new Set(real.map((x) => x.cmd)).size >= 2 && hi - lo > Math.max(32, 0.05 * hi)) ok = real;
-        else if (real.length) why.set(route, real.length > 1 && lo === hi ? `todas as respostas têm o mesmo tamanho (${fmtB(lo)}) e nada mostra que o script foi enviado ao site` : `nada mostra que o comando rodou (nenhuma resposta diferente da página, nenhum envio do script)`);
+        else ok = real.filter((x) => farFromPages(x.bytes));
+        if (!ok.length && real.length) {
+          const sent = r.uploads_dir ? 'o script está numa pasta de uploads, mas nenhum envio de arquivo aparece no log antes do comando' : 'nada mostra que o script foi enviado ao site';
+          const page = pages.n >= MIN_PAGES ? `, e a resposta (${fmtB(hi)}) tem tamanho de página do site (${fmtB(pages.lo)} a ${fmtB(pages.hi)})` : '';
+          why.set(route, real.length > 1 && lo === hi ? `todas as respostas têm o mesmo tamanho (${fmtB(lo)}) e ${sent}` : r.uploads_dir ? `${sent}${page}` : `nada mostra que o comando rodou (nenhuma resposta diferente da página, nenhum envio do script)`);
+        }
       }
       if (!real.length) why.set(route, 'a resposta tem o tamanho da página padrão do site');
       for (const x of ok) {
@@ -280,11 +317,23 @@ export function createEngine(rules) {
     // sessao por chave de um IP que nao fez nada hostil no lote: o que a Guarda
     // achar ali sobe no maximo ate o teto da regra (rotina de administrador)
     const cleanLogins = new Set();
+    // o login que o alerta so cita (a colega entrando na conta nova): por qualquer
+    // metodo, de IP sem sinal de ataque, que errou no maximo o que o dono erra
+    const quietLogins = new Set();
     for (const s of loginsRes.sessions) {
       s.hostile = hostileOf(s);
       s.clean = KEY_METHODS.has(s.method) && Boolean(s.ip) && actors.quiet(s.ip) && !s.hostile.length;
       if (s.clean) cleanLogins.add(s.id);
+      if (s.ip && actors.quiet(s.ip, KNOWN_OWNER.maxFails) && !s.hostile.length) quietLogins.add(s.id);
     }
+    // o dono da conta: ja entrou nela antes, do mesmo IP, sem comando suspeito, e
+    // quase nao errou senha no lote (ver capKnownOwner na Guarda)
+    const knownOwner = (ip, user, at) => {
+      const fails = actors.sshFails(ip);
+      if (fails > KNOWN_OWNER.maxFails) return null;
+      const before = loginsRes.sessions.some((s) => s.ip === ip && s.user === user && s.suspicious === 0 && s.start_event?.ts_ms < at);
+      return before ? { fails } : null;
+    };
     // sessao com comando suspeito: pos-invasao, o que confirma a forca bruta de
     // ritmo humano que entrou nela
     const busyLogins = new Set(loginsRes.sessions.filter((s) => s.suspicious > 0).map((s) => s.id));
@@ -301,7 +350,7 @@ export function createEngine(rules) {
       const list = okBy.get(`${ip}|${user}`) ?? [];
       return !list.includes(-Infinity) && list.some((t) => t >= after && t - after <= OFFICE.withinMs);
     };
-    const g = guard.end({ catchAll, cleanLogins, busyLogins, browsed: actors.browsed, shells, successOf, exploits: shellProof.abnormal(catchAll), panelOwner: actors.panelOwner });
+    const g = guard.end({ catchAll, cleanLogins, quietLogins, busyLogins, browsed: actors.browsed, shells, successOf, exploits: shellProof.abnormal(catchAll), panelOwner: actors.panelOwner, knownOwner, systematic: actors.systematic });
     const byId = new Map(g.alerts.map((al) => [al.id, al]));
     // IP de sessao que so entrou no caso por comando ambiguo ou pelo nome da conta:
     // suspeito (confirme com o dono), nunca invasor nem bloqueio automatico
@@ -321,6 +370,12 @@ export function createEngine(rules) {
       const firm = (s) => members.some((m) => !m.linked_by_account && m.evidence.some((e) => e.login_id === s.id || (e.login_ids?.includes(s.id) && !e.ambiguous_login)));
       for (const s of sessions) {
         if (!s.ip) continue;
+        // o dono da conta no meio do ataque (capKnownOwner): suspeito, nunca bloqueio
+        if (c.entities.ambiguous_ips?.includes(s.ip)) {
+          const n = actors.sshFails(s.ip);
+          if (!loose.has(s.ip)) loose.set(s.ip, `${s.ip} entrou como ${s.user} do mesmo IP de onde a conta já entrava antes e errou a senha só ${n} ${n === 1 ? 'vez' : 'vezes'} no meio do ataque: provável o dono da conta — confirme com ele antes de bloquear`);
+          continue;
+        }
         if (!firm(s)) {
           if (c.entities.ips.includes(s.ip) || c.entities.access_ips?.includes(s.ip)) continue;
           c.entities.ambiguous_ips ??= [];
@@ -335,6 +390,15 @@ export function createEngine(rules) {
           c.entities.access_ips ??= [];
           if (!c.entities.access_ips.includes(s.ip)) c.entities.access_ips.push(s.ip);
         }
+      }
+    }
+    // caso aberto sem prova: quem ENTROU nele (login aceito, painel do site, script
+    // do plugin respondendo) e suspeito, nem ruido nem invasor — confirme com o dono
+    for (const c of g.cases) {
+      if (c.entities.access_ips?.length) continue;
+      for (const e of c.evidence) {
+        if (!e.src_ip || loose.has(e.src_ip) || g.suspects.includes(e.src_ip) || !isAccess(e)) continue;
+        loose.set(e.src_ip, `${e.src_ip} entrou (${e.http ? 'no painel do site' : `como ${e.user ?? '?'}`}) e está no caso "${c.title}", sem prova de invasão: confirme com o dono da conta antes de bloquear`);
       }
     }
     // o IP com acesso provado em algum caso continua invasor

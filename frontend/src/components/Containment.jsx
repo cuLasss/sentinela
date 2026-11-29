@@ -35,7 +35,7 @@ const CORE_DIR = /\/wp-(?:admin|includes)\//i;
 const BLOCK_ROLES = new Set(['invasor', 'atacante']);
 // IP que carrega boa parte do trafego do site e o proxy, o balanceador ou a CDN:
 // bloquear derruba o site para todo mundo
-const SHARED_SHARE = 0.3;
+const SHARED_SHARE = 0.6; // proxy de verdade carrega quase tudo; atacante insistente num log pequeno chega a ~40%
 
 export function containmentSteps(c, alerts, events, ov = null) {
   const ev = (id) => events?.[id];
@@ -45,7 +45,7 @@ export function containmentSteps(c, alerts, events, ov = null) {
   const webTotal = ov?.funnel?.web_requests ?? 0;
   const shareOf = (ip) => {
     const a = (ov?.actors ?? []).find((x) => x.ip === ip);
-    return webTotal >= 50 && a?.web?.requests ? a.web.requests / webTotal : 0;
+    return webTotal >= 100 && a?.web?.requests ? a.web.requests / webTotal : 0;
   };
   const candidates = c.entities.ips.filter((ip) => isIp(ip) && !PRIVATE.test(ip));
   const shared = candidates.filter((ip) => shareOf(ip) >= SHARED_SHARE);
@@ -76,7 +76,7 @@ export function containmentSteps(c, alerts, events, ov = null) {
     steps.push({
       title: confirmFirst.length > 1 ? `Confirmar antes de bloquear: ${confirmFirst.join(', ')}` : `Confirmar antes de bloquear: ${confirmFirst[0]}`,
       cmds: [],
-      note: 'Estes IPs aparecem no caso pela conta ou pela sessão (pode ser você ou alguém do time entrando depois do invasor), não por ataque. Pergunte a quem usa a conta antes de bloquear.',
+      note: 'Estão no caso sem prova de que são o invasor: pode ser você, alguém do time entrando depois dele na mesma conta, ou um acesso legítimo. Pergunte a quem usa a conta (ou confira o IP) antes de bloquear.',
     });
   for (const ip of shared)
     steps.push({
@@ -170,7 +170,7 @@ export default function Containment({ c, alerts, events, ov = null }) {
   return (
     <>
       <button type="button" className="btn btn-ghost btn-sm" style={{ justifySelf: 'start' }} aria-expanded={open} onClick={() => setOpen((v) => !v)}>
-        <Icon name="terminal" size={16} /> Conter agora: comandos para revisar e rodar
+        <Icon name="terminal" size={16} /> Conter agora
       </button>
       {open && (
         <div className="contain card">

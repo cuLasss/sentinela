@@ -30,6 +30,11 @@ const MAX_USERS = 200;
 const MAX_PATHS = 12;
 const SAMPLE_PER_TYPE = 3;
 const SAMPLE_ACCEPTED = 10;
+const DAY_MS = 86_400_000;
+// pagina do admin do WordPress (o admin-ajax e de todo visitante)
+const WP_ADMIN_PAGE_RE = /^\/(?:[\w.-]+\/)?wp-admin\/(?!admin-ajax\.php)/i;
+const PLUGIN_SCRIPT_RE = /^\/(?:[\w.-]+\/)?wp-content\/(?:plugins|themes)\/[^?#]+\.php$/i;
+const MAX_PLUGIN_ROUTES = 20;
 
 // pam_unix(sshd:auth) repete a MESMA tentativa que o sshd ja registrou como "Failed password":
 // conta-la de novo dobraria o numero de tentativas
@@ -87,13 +92,21 @@ function newActor(ip) {
     // recent: horarios das ultimas 20 falhas (8 em 15 min e a rajada; 20 e robo)
     // lines: as mesmas falhas, uma por linha, com a conta (ritmo e contas da rajada)
     ssh: { failed: 0, invalid_user: 0, root_attempts: 0, probes: 0, users: new Set(), users_overflow: 0, tried: new Set(), accepted: [], recent: [], lines: [], burst_access: false, human_burst: false, retry_access: 0 },
-    web: { requests: 0, status: { '2xx': 0, '3xx': 0, '4xx': 0, '5xx': 0 }, attacks: {}, scans: 0, crawler: 0, ua: {}, ua_sample: null, paths: [], webshell_ok: 0, webshell_sizes: null, webshell_real: null, logins: 0, plugin_posts: 0, admin: 0, login_page: 0 },
+    web: { requests: 0, status: { '2xx': 0, '3xx': 0, '4xx': 0, '5xx': 0 }, attacks: {}, scans: 0, crawler: 0, ua: {}, ua_sample: null, paths: [], webshell_ok: 0, webshell_sizes: null, webshell_real: null, logins: 0, plugin_posts: 0, admin: 0, login_page: 0, panel_login: false, admin_before_login: false },
     injection: 0,
     firewall_blocks: 0,
     samples: [],
     _sampled: {},
+    // historia do IP: visto em mais de um dia
+    _day: null,
+    multi_day: false,
+    // scripts de plugin que o IP mandou POST e os que abriu com GET (painel do dono)
+    _plugin_post: null,
+    _plugin_get: null,
   };
 }
+
+const addBounded = (set, v) => (set.size < MAX_PLUGIN_ROUTES ? set.add(v) : set);
 
 function sample(actor, ev, key, max = SAMPLE_PER_TYPE) {
   const n = actor._sampled[key] ?? 0;
@@ -151,6 +164,11 @@ export function createActorIndex({ maxActors = 200_000 } = {}) {
           a.events += 1;
           a.first_ts ??= ev.ts;
           a.last_ts = ev.ts;
+          if (!a.multi_day && Number.isFinite(ev.ts_ms)) {
+            const day = Math.floor(ev.ts_ms / DAY_MS);
+            if (a._day === null) a._day = day;
+            else if (day !== a._day) a.multi_day = true;
+          }
 
           if (SSH_FAIL.has(t)) {
             // "message repeated 5 times: [ Failed password ... ]" sao cinco tentativas
@@ -211,6 +229,15 @@ export function createActorIndex({ maxActors = 200_000 } = {}) {
             else if (t === 'web.plugin_post') w.plugin_posts += 1;
             // entrou no painel: login que redirecionou ou o admin aberto
             if (t === 'web.admin_panel' || (t === 'web.login_attempt' && ev.http.status >= 300 && ev.http.status < 400)) w.admin += 1;
+            const route = ev.http.path.split('?')[0];
+            const ok = ev.http.status >= 200 && ev.http.status < 300;
+            if (t === 'web.login_attempt' && ev.http.status >= 300 && ev.http.status < 400) w.panel_login = true;
+            // o admin aberto ANTES de qualquer login no lote: a sessao do dono ja existia
+            else if (!w.panel_login && ev.http.method === 'GET' && ok && WP_ADMIN_PAGE_RE.test(route)) w.admin_before_login = true;
+            if (PLUGIN_SCRIPT_RE.test(route) && ok) {
+              if (ev.http.method === 'POST') addBounded((a._plugin_post ??= new Set()), route);
+              else if (ev.http.method === 'GET') addBounded((a._plugin_get ??= new Set()), route);
+            }
             // a tela de login do WordPress aberta pelo dono conta como varredura; aqui se separa
             // (e a pagina do proprio plugin, como config.php, respondida com 200)
             if (t === 'web.scan' && (/\/wp-login\.php$/i.test(ev.http.path.split('?')[0]) || (ev.http.status >= 200 && ev.http.status < 300 && /^\/(?:[\w.-]+\/)?wp-content\/(?:plugins|themes)\//i.test(ev.http.path)))) w.login_page += 1;
@@ -276,20 +303,39 @@ export function createActorIndex({ maxActors = 200_000 } = {}) {
       return Boolean(a) && a.web.requests > a.web.plugin_posts;
     },
 
-    /** Dono do painel: entrou sem errar senha no site, abriu o admin e nao fez nada hostil (a tela de login nao conta como varredura). */
+    /**
+     * Dono do painel: entrou sem errar senha no site, abriu o admin e nao fez nada
+     * hostil (a tela de login nao conta como varredura). Senha roubada tambem entra
+     * sem errar: sem historia do IP (outro dia no log, ou o admin aberto antes do
+     * login), POST direto num script de plugin que ele nunca abriu e comando de
+     * web shell, nao o dono usando o plugin
+     */
     panelOwner(ip) {
       const a = actors.get(ip);
       if (!a || a.web.logins > 0 || !a.web.admin) return false;
       const webAttacks = Object.values(a.web.attacks).reduce((s, n) => s + n, 0);
-      return a.ssh.failed === 0 && webAttacks === 0 && a.web.scans === a.web.login_page && a.injection === 0;
+      if (a.ssh.failed !== 0 || webAttacks !== 0 || a.web.scans !== a.web.login_page || a.injection !== 0) return false;
+      if (a.multi_day || a.web.admin_before_login) return true;
+      return ![...(a._plugin_post ?? [])].some((r) => !a._plugin_get?.has(r));
     },
 
-    /** O IP nao fez nada hostil no lote (nenhuma senha errada, ataque web, varredura ou injecao). */
-    quiet(ip) {
+    /** Senhas erradas no SSH vindas do IP, no lote inteiro. */
+    sshFails(ip) {
+      return actors.get(ip)?.ssh.failed ?? 0;
+    },
+
+    /** O IP atacou de forma sistematica (o mesmo criterio do papel "atacante", sem o recado para a IA). */
+    systematic(ip) {
+      const a = actors.get(ip);
+      return Boolean(a) && isSystematic(a);
+    },
+
+    /** O IP nao fez nada hostil no lote (ate `maxFails` senhas erradas; nenhum usuario inexistente, ataque web, varredura ou injecao). */
+    quiet(ip, maxFails = 0) {
       const a = actors.get(ip);
       if (!a) return true;
       const webAttacks = Object.values(a.web.attacks).reduce((s, n) => s + n, 0);
-      return a.ssh.failed === 0 && a.ssh.invalid_user === 0 && webAttacks === 0 && a.web.scans === 0 && a.injection === 0;
+      return a.ssh.failed <= maxFails && a.ssh.invalid_user === 0 && webAttacks === 0 && a.web.scans === 0 && a.injection === 0;
     },
 
     result({ invaders = new Set(), suspects = new Set(), catchAll = new Set(), shellIps = null, suspectWhy = new Map() } = {}) {
@@ -380,14 +426,20 @@ export function createActorIndex({ maxActors = 200_000 } = {}) {
 }
 
 
+/** Atacou de forma sistematica (sem contar o recado para a IA): senhas, nomes, ataques web, varredura. */
+function isSystematic(a) {
+  const webAttacks = Object.values(a.web.attacks).reduce((s, n) => s + n, 0);
+  // nomes TENTADOS (falha, usuario inexistente): o admin que entra em tres contas
+  // por chave nao esta varrendo nada
+  return a.ssh.failed >= 5 || a.ssh.tried.size >= 3 || webAttacks >= 3 || a.web.scans >= 5 || a.web.logins >= 10;
+}
+
 export function classifyActor(a) {
   const attempts = a.ssh.failed;
   const users = a.ssh.users.size + a.ssh.users_overflow;
   const webAttacks = Object.values(a.web.attacks).reduce((s, n) => s + n, 0);
   const success = a.ssh.accepted.length > 0;
-  // nomes TENTADOS (falha, usuario inexistente): o admin que entra em tres contas
-  // por chave nao esta varrendo nada
-  const systematic = attempts >= 5 || a.ssh.tried.size >= 3 || webAttacks >= 3 || a.web.scans >= 5 || a.web.logins >= 10;
+  const systematic = isSystematic(a);
 
   if ((a.ssh.burst_access && !a.ssh.office) || (a.web.webshell_real ?? a.web.webshell_ok) > 0) {
     return { role: 'invasor', score: 10_000 + attempts + webAttacks * 5 };

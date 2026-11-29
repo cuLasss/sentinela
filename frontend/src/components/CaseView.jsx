@@ -89,7 +89,7 @@ function EventItem({ it, onEvidence }) {
           <div className="notice sev-alta" style={{ '--c': 'var(--high)', '--cs': 'var(--high-soft)' }}>
             <Icon name="shieldCheck" />
             <span>
-              Texto dirigido a uma IA no campo <b>{FIELD[e.injection.field] ?? e.injection.field}</b>: registrado como achado de segurança, <b>nunca obedecido</b>.
+              Texto dirigido a uma IA no campo <b>{FIELD[e.injection.field] ?? e.injection.field}</b>: registrado como achado de segurança. A IA, se ligada, recebe o log como dado e é instruída a não seguir o que vem dele; o veredito é das regras e <b>não muda</b>.
             </span>
           </div>
         )}
@@ -365,7 +365,7 @@ export default function CaseView({ overview: ov, onEvidence, onTab }) {
           )}
           {ov.background?.crawler?.actors > 0 && (
             <p className="small muted">
-              {n(ov.background.crawler.actors)} robôs de busca ({Object.keys(ov.background.crawler.names).join(', ')}) fizeram {n(ov.background.crawler.requests)} requisições sem sinal de ataque, e {n(ov.background.ruido.actors)} IPs fizeram só tentativas soltas — o barulho de fundo de qualquer servidor exposto.
+              {n(ov.background.crawler.actors)} {ov.background.crawler.actors === 1 ? 'robô de busca' : 'robôs de busca'} ({Object.keys(ov.background.crawler.names).join(', ')}) {ov.background.crawler.actors === 1 ? 'fez' : 'fizeram'} {n(ov.background.crawler.requests)} {ov.background.crawler.requests === 1 ? 'requisição' : 'requisições'} sem sinal de ataque, e {n(ov.background.ruido.actors)} {ov.background.ruido.actors === 1 ? 'IP fez' : 'IPs fizeram'} só tentativas soltas — o barulho de fundo de qualquer servidor exposto.
             </p>
           )}
         </section>

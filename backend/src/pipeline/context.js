@@ -70,6 +70,8 @@ export function assess({ actors, logins, bursts, cases = [], alerts = [] }) {
   const suspicious = logins.sessions.filter((s) => s.suspicious > 0);
   const stages = new Set([...suspicious.flatMap((s) => s.stages), ...cases.flatMap((c) => c.stages ?? [])]);
   const burstErrors = bursts.sessions.filter((b) => b.verdict === 'falha');
+  // alerta de ataque medio ou maior que ninguem rebaixou como falso positivo
+  const triage = alerts.filter((al) => al.category !== 'operacional' && !al.suppressed && SEV_RANK[al.severity] >= SEV_RANK.media);
   // a manchete usa a severidade do caso mais grave: o mesmo numero da tela do caso
   const top = cases.reduce((m, c) => (SEV_RANK[c.severity] > SEV_RANK[m] ? c.severity : m), 'info');
   // confirmado = caso com PROVA: critico (acesso do invasor comprovado, conta com
@@ -122,6 +124,12 @@ export function assess({ actors, logins, bursts, cases = [], alerts = [] }) {
     verdict = 'tentativa_sem_sucesso';
     severity = 'media';
     why.push(`${ips.size} ${ips.size > 1 ? 'IPs mandaram' : 'IP mandou'} comando de web shell pela URL, sem prova de que rodou (a resposta é a página de sempre, sem saída de comando).`);
+  } else if (triage.length) {
+    // alerta medio ou maior na fila (sem caso, sem atacante): nunca "sem sinal"
+    verdict = 'atividade_suspeita';
+    severity = 'media';
+    const titles = [...new Set(triage.map((al) => al.title))];
+    why.push(`${triage.length} ${plural(triage.length, 'alerta', 'alertas')} de severidade média ou maior na fila de triagem, sem caso aberto: ${titles.slice(0, 3).join('; ')}${titles.length > 3 ? ` (e mais ${titles.length - 3})` : ''} — confira.`);
   } else if (burstErrors.length) {
     verdict = 'problema_operacional';
     severity = burstErrors.some((b) => b.severity === 'alta') ? 'alta' : 'media';

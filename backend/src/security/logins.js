@@ -18,6 +18,15 @@ import { SSHD_PROGRAM } from './normalize.js';
 const ACCEPTED = new Set(['auth.ssh.accepted', 'auth.ssh.root_accepted']);
 const MAX_SESSIONS = 5000;
 const MAX_COMMANDS = 200;
+// A linha que o proprio useradd/usermod/passwd escreve ("new user: name=x, UID=0")
+// nao tem usuario nem IP: e do sudo que rodou o programa, segundos antes, no
+// mesmo host. Ligada a ele, a conta criada leva o caso ate a sessao (e o IP)
+const ACCOUNT_PROGRAM = /^(?:useradd|adduser|usermod|gpasswd|passwd|chpasswd|chage)$/;
+// o adduser chama o useradd e pergunta a senha: o comando e a linha podem distar um minuto
+const ACCOUNT_CMD_RE = /\b(?:useradd|adduser|usermod|gpasswd|passwd|chpasswd|chage|newusers)\b/;
+const RAN_BY_WINDOW_MS = 60_000;
+const RECENT_SUDO = 20;
+const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 const counter = () => {
   let n = 0;
@@ -31,10 +40,24 @@ export function createLoginTracker() {
   const byPid = new Map(); // host|pid → sessao aberta
   const openByUser = new Map(); // host|user → Set(sessao)
   const unattributed = [];
+  const recentSudo = []; // ultimos comandos de sudo atribuidos (para a linha do useradd)
   const nextId = counter();
   let overflow = 0;
 
   const userKey = (host, user) => `${host ?? '?'}|${user}`;
+
+  /** O sudo que rodou este programa: mesmo host, ate 1 min antes, comando de conta citando a mesma conta. */
+  function ranBy(ev) {
+    const acct = ev.target_user ?? ev.user;
+    if (!acct) return null;
+    const named = new RegExp(`(?:^|[\\s:'"])${escapeRe(acct)}(?:$|[\\s:'",])`);
+    for (let i = recentSudo.length - 1; i >= 0; i--) {
+      const s = recentSudo[i];
+      if (s.host !== ev.host || ev.ts_ms < s.ts_ms || ev.ts_ms - s.ts_ms > RAN_BY_WINDOW_MS) continue;
+      if (ACCOUNT_CMD_RE.test(s.cmd ?? '') && named.test(s.cmd)) return s;
+    }
+    return null;
+  }
 
   function close(s, ev, reason) {
     if (s.end_ts) return;
@@ -86,6 +109,23 @@ export function createLoginTracker() {
         return;
       }
 
+      // sessao com uid=0 aberta pelo sshd: pertence ao login aceito do mesmo PID
+      if (t === 'privesc.uid0_session' && ev.pid !== null && ev.pid !== undefined) {
+        const s = byPid.get(`${ev.host}|${ev.pid}`);
+        if (s) ev.login_ids = [s.id];
+        return;
+      }
+
+      // linha do proprio useradd/usermod: herda a sessao do sudo que o rodou
+      if (!ev.via && ACCOUNT_PROGRAM.test(ev.program ?? '') && ev.event_type) {
+        const s = ranBy(ev);
+        if (s) {
+          ev.login_ids = s.login_ids;
+          if (s.ambiguous_login) ev.ambiguous_login = true;
+        }
+        return;
+      }
+
       // comando atribuivel: sudo/cron com usuario
       if (ev.via === 'sudo' && ev.user) {
         const open = [...(openByUser.get(userKey(ev.host, ev.user)) ?? [])].filter((s) => toMs(s.start_ts) <= ev.ts_ms);
@@ -99,6 +139,8 @@ export function createLoginTracker() {
           s.commands_total += 1;
           if (s.commands.length < MAX_COMMANDS) s.commands.push(ev);
         }
+        recentSudo.push(ev);
+        if (recentSudo.length > RECENT_SUDO) recentSudo.shift();
       }
     },
 

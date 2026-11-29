@@ -9,6 +9,9 @@ description: >
 # o IP do login vira "suspeito" (entrou depois de errar), sem confirmar invasao
 prova_acesso: suspeita
 level: medium
+# todas as falhas no root, uma a cada menos de 5 s, e o login aceito como root:
+# robo que acertou a senha do root, nao o dono digitando. Vira prova
+nivel_robo_no_root: critical
 stage: acesso_inicial
 tags: [attack.credential_access, attack.t1110.001, attack.initial_access, attack.t1078]
 detection:

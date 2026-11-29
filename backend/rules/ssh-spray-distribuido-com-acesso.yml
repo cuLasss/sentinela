@@ -10,6 +10,10 @@ description: >
 case_title: Invasão por força bruta distribuída (SSH)
 prova_acesso: sempre
 level: critical
+# quem entrou ja tinha entrado nessa conta antes, do mesmo IP, e errou so uma ou
+# duas vezes: o dono digitando no meio do ataque. O alerta fica alto (o ataque
+# segue no caso) e o IP dele, suspeito e fora do bloqueio
+teto_dono_da_conta: high
 stage: acesso_inicial
 tags: [attack.credential_access, attack.t1110.003, attack.initial_access, attack.t1078]
 detection:

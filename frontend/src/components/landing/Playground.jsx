@@ -69,7 +69,7 @@ export default function Playground({ onOpen, notify }) {
   const run = async () => {
     const body = text.trim();
     if (!body) return;
-    if (body.length > MAX_CHARS) return notify?.('Texto grande demais para colar aqui: use "Analisar logs" para enviar o arquivo.');
+    if (body.length > MAX_CHARS) return notify?.('Texto grande demais para colar aqui: use "Analisar arquivos", no topo, para enviar o arquivo.');
     setState('running');
     setError(null);
     setHl(null);
@@ -154,7 +154,7 @@ export default function Playground({ onOpen, notify }) {
             {state === 'running' ? <Spinner label="Analisando" /> : <Icon name="play" />} {state === 'running' ? 'Analisando…' : 'Analisar estas linhas'}
           </button>
           <span className="muted small">
-            {n(lines.filter((l) => l.trim()).length)} linhas · auth.log, syslog, journald ou access.log · nada fica guardado
+            {n(lines.filter((l) => l.trim()).length)} linhas · auth.log, syslog, journald ou access.log · apagado em até 30 min sem uso
           </span>
         </div>
         {/* a dica fala do exemplo: some quando o texto ja e outro */}

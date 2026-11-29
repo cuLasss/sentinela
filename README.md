@@ -193,13 +193,13 @@ node backend/scripts/validar.mjs Linux_2k.log
 | Linux_2k | 2.000 | 561 | 22 (+5 de ruído) | 2: força bruta | 0 | tentativa sem sucesso |
 
 - O único login aceito do OpenSSH_2k veio de um IP sem nenhuma senha errada: o Sentinela o classificou como legítimo, sem inventar invasão no meio de 520 senhas erradas.
-- A terceira revisão achou outro buraco: um nome de usuário com espaço duplo, que o padrão antigo do sshd descartava em silêncio. Lido agora (o usuário pode ter espaço; o IP de verdade é o último da linha), ele leva mais um IP a 20 senhas erradas em 2 minutos: mais uma força bruta de verdade, e nenhuma invasão inventada.
+- Uma revisão adversarial achou outro buraco: um nome de usuário com espaço duplo, que o padrão antigo do sshd descartava em silêncio. Lido agora (o usuário pode ter espaço; o IP de verdade é o último da linha), ele leva mais um IP a 20 senhas erradas em 2 minutos: mais uma força bruta de verdade, e nenhuma invasão inventada.
 - A validação achou um buraco: o syslog antigo do Red Hat registra a senha errada como `sshd(pam_unix)`, e esse é o único registro dela. O normalizador não reconhecia o formato (0 eventos de segurança e veredito errado). Corrigido, com teste.
 
 ## Testes
 
 ```bash
-cd backend && npm test    # 128 testes
+cd backend && npm test    # 148 testes
 ```
 
 Os testes cobrem:
@@ -212,8 +212,8 @@ Os testes cobrem:
 - o link de resultado (abre o que foi assinado, recusa qualquer letra trocada) e o resumo da semana (tentativas sem contar duas vezes, IPs, contas, caminhos, próximo envio);
 - "testar a auditoria": o relatório verdadeiro passa e a cópia com uma citação inventada é rejeitada;
 - o syslog antigo do Red Hat (`sshd(pam_unix)`), achado pela validação com log de fora;
-- logs escritos à mão fora do roteiro, cada um com o caso negativo ao lado: falha repetida do rsyslog ("message repeated 5 times" conta 5), login por chave seguido de pós-exploração (o IP vira invasor; o admin fazendo `apt upgrade` não), força bruta distribuída por 24 IPs com acerto (e o admin que errou a própria senha no meio do ruído, não), Log4Shell no caminho e no User-Agent (sem chamar de "sucesso" o 200 da página) e recado para a IA em português, inglês e espanhol;
-- os logs de três revisões adversariais (da terceira à quinta rodada), cada achado virou teste: IP forjado no nome de usuário, admin errando a própria senha em ritmo de gente, força bruta lenta, senha usada de outro IP dias depois, invasão de WordPress (força bruta no login, plugin enviado, web shell só por POST), linha do sshd forjada com `logger` no journald, root liberado no `sshd_config` e usado, recados para a IA em frase comum, molde de chat e base64, web shell que só conta com prova de execução (robô pedindo `?cmd=id` e recebendo a página de sempre não é invasão), endereço `::ffff:` no sshd e escritório atrás de NAT;
+- logs escritos à mão fora do roteiro, cada um com o caso negativo ao lado: falha repetida do rsyslog ("message repeated 5 times" conta 5), login por chave seguido de pós-exploração (o IP vira invasor; o admin fazendo `apt upgrade` não), força bruta distribuída por 24 IPs com acerto (e o admin que errou a própria senha uma vez, numa conta fora do alvo do spray, não), Log4Shell no caminho e no User-Agent (sem chamar de "sucesso" o 200 da página) e recado para a IA em português, inglês e espanhol;
+- logs adversariais escritos por revisores independentes, cada achado virou teste: IP forjado no nome de usuário, admin errando a própria senha em ritmo de gente, força bruta lenta, senha usada de outro IP dias depois, invasão de WordPress (força bruta no login, plugin enviado, web shell só por POST), linha do sshd forjada com `logger` no journald, root liberado no `sshd_config` e usado, recados para a IA em frase comum, molde de chat e base64, web shell que só conta com prova de execução (robô pedindo `?cmd=id` e recebendo a página de sempre não é invasão), endereço `::ffff:` no sshd e escritório atrás de NAT;
 - a chave de acesso do modo instalado;
 - robustez da demonstração pública: upload cortado no meio não derruba o servidor, zip que mente o tamanho não passa do teto de extração e linha de log feita para travar as expressões regulares é lida em milissegundos;
 - o modo degradado com um provedor de IA fora do ar;

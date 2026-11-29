@@ -47,7 +47,7 @@ const SEV = { info: 0, baixa: 1, media: 2, alta: 3, critica: 4 };
 
 // o que e acao de ataque na linha (a cor vermelha do terminal) — vem do
 // normalizador, nao de saber o roteiro
-const ATTACK = new Set(['web.exfil', 'exec.download', 'exec.tmp_binary', 'exec.reverse_shell', 'privesc.uid0_account', 'privesc.sudo_group', 'persistence.account', 'persistence.ssh_key', 'persistence.cron', 'defense.log_tamper', 'defense.firewall_off', 'cred.file_read', 'collection.archive', 'auth.ssh.root_accepted', 'llm.prompt_injection']);
+const ATTACK = new Set(['web.exfil', 'exec.download', 'exec.tmp_binary', 'exec.reverse_shell', 'privesc.uid0_account', 'privesc.uid0_session', 'privesc.sudo_group', 'persistence.account', 'persistence.ssh_key', 'persistence.cron', 'defense.log_tamper', 'defense.firewall_off', 'cred.file_read', 'collection.archive', 'auth.ssh.root_accepted', 'llm.prompt_injection']);
 const PRIVATE = /^(10\.|127\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/;
 
 function kindOf(ev) {
