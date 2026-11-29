@@ -111,7 +111,7 @@ flowchart LR
 
 | Etapa | Código | O que faz |
 |---|---|---|
-| Parser | [`backend/src/pipeline/generic.js`](backend/src/pipeline/generic.js) | Lê em lotes de 256 KB (memória constante), reconhece ISO/RFC 3339, syslog clássico e RFC 5424, journald em JSON e access log; aplica o fuso quando a linha o traz (linha sem fuso, como a do syslog clássico, é lida como UTC). |
+| Parser | [`backend/src/pipeline/generic.js`](backend/src/pipeline/generic.js) | Lê em lotes de 256 KB (memória constante), reconhece ISO/RFC 3339, syslog clássico e RFC 5424, journald em JSON e access log; aplica o fuso quando a linha o traz; a linha sem fuso (syslog clássico) é lida no fuso que os outros arquivos do envio trazem, como o `-0300` do access.log, quando todos concordam, e senão como UTC, com a lacuna declarada. No modo vigia, no fuso da própria máquina. |
 | Normalizador | [`backend/src/security/normalize.js`](backend/src/security/normalize.js) | sshd, sudo, PAM, useradd, cron, ufw e nginx/apache viram eventos tipados, com fase do ataque e técnica ATT&CK. O comando que viaja na URL de um web shell é classificado como se tivesse sido digitado no terminal. Detecta prompt injection, inclusive com acento escapado pelo nginx. |
 | Atores e logins | [`security/entities.js`](backend/src/security/entities.js) · [`security/logins.js`](backend/src/security/logins.js) | Papel de cada IP decidido por regra (invasor, atacante, ruído, crawler, legítimo). Cada comando via sudo é ligado ao login SSH que o executou. |
 | Guarda | [`security/guard.js`](backend/src/security/guard.js) · [`backend/rules/`](backend/rules) | Correlação estilo Sigma 2 (`event_count`, `value_count`, `temporal_ordered`). Alertas com IP, sessão, conta, servidor externo citado em comando ou script do site em comum viram um caso. |
@@ -199,7 +199,7 @@ node backend/scripts/validar.mjs Linux_2k.log
 ## Testes
 
 ```bash
-cd backend && npm test    # 158 testes
+cd backend && npm test    # 163 testes
 ```
 
 Os testes cobrem:

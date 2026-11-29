@@ -243,6 +243,8 @@ export function buildIncidentContext(result, { budgetTokens = 12_000, environmen
       alerts: alerts.length,
       cases: cases.length,
       with_tz: totals.with_tz ?? 0,
+      tz_assumed: totals.tz_assumed ?? 0,
+      tz: totals.tz ?? null,
     },
     sources,
     actors: [],
@@ -282,7 +284,12 @@ export function buildIncidentContext(result, { budgetTokens = 12_000, environmen
   // lacunas estruturais (independem do orcamento)
   if (totals.orphans > 0) ctx.gaps.push(`${n(totals.orphans)} linhas sem timestamp reconhecido ficaram fora da analise (orfas).`);
   if ((totals.synthetic_timestamps ?? 0) > 0) ctx.gaps.push(`${n(totals.synthetic_timestamps)} registros sem horario: a ordem do arquivo foi usada como tempo.`);
-  if (totals.records && (totals.with_tz ?? 0) < totals.records) ctx.gaps.push(`${n(totals.records - (totals.with_tz ?? 0))} registros sem fuso explicito foram tratados como UTC.`);
+  const tz = totals.tz ?? null;
+  const assumed = totals.tz_assumed ?? 0;
+  if (assumed > 0) ctx.gaps.push(tz?.host ? `${n(assumed)} registros sem fuso explicito foram lidos no fuso da maquina (${tz.offset}).` : `${n(assumed)} registros sem fuso explicito foram lidos no fuso ${tz?.offset ?? '?'}, o mesmo de ${(tz?.from ?? []).join(', ') || 'outros arquivos do envio'}.`);
+  // linha sem horario nenhum ja tem a lacuna dela (ordem do arquivo), nao conta aqui
+  const asUtc = (totals.records ?? 0) - (totals.with_tz ?? 0) - assumed - (totals.synthetic_timestamps ?? 0);
+  if (asUtc > 0) ctx.gaps.push(tz?.conflict ? `${n(asUtc)} registros sem fuso explicito foram tratados como UTC: os arquivos com fuso discordam (${tz.conflict.join(' e ')}).` : `${n(asUtc)} registros sem fuso explicito foram tratados como UTC.`);
   if (actors.overflow) ctx.gaps.push(`${n(actors.overflow)} eventos de IPs alem do limite do indice de atores nao foram atribuidos.`);
   if (logins.unattributed.length) ctx.gaps.push(`${n(logins.unattributed.length)} comando(s) via sudo sem sessao de login conhecida (login anterior ao lote ou console local).`);
   if (logins.sessions.some((s) => s.ambiguous)) ctx.gaps.push('Ha comandos atribuidos a mais de uma sessao aberta do mesmo usuario (marcados como ambiguos).');
@@ -429,7 +436,7 @@ function renderStable(ctx) {
   return [
     '<ambiente>',
     `hosts: ${ctx.environment.hosts.map((h) => `${h.host} (${Object.entries(h.programs).sort((x, y) => y[1] - x[1]).slice(0, 6).map(([p, c]) => `${p} ${n(c)}`).join(', ')})`).join(' · ') || 'n/d (log sem cabecalho syslog)'}`,
-    `horarios em UTC · ${n(f.with_tz)} de ${n(f.records)} registros tinham fuso explicito`,
+    `horarios em UTC · ${n(f.with_tz)} de ${n(f.records)} registros tinham fuso explicito${f.tz_assumed ? ` · ${n(f.tz_assumed)} sem fuso lidos em ${f.tz?.offset ?? '?'}${f.tz?.host ? ' (fuso da maquina)' : ''}` : ''}`,
     ctx.environment.description ? `descricao: ${ctx.environment.description}` : null,
     '</ambiente>',
     '',

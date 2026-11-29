@@ -16,7 +16,10 @@
  * FUSO: todo horario vira UTC. Offset explicito (Z, -03:00, -0300, [... -0300])
  * e aplicado. Sem isso, um auth.log em UTC e um access.log em -0300 desalinham
  * tres horas, e a correlacao entre fontes inventa uma ordem que nao existiu.
- * Horario sem offset e tratado como UTC — e o contexto declara isso.
+ * Horario sem offset: le no fuso que os outros arquivos do MESMO envio trazem
+ * (o access.log do nginx com -0300 e o auth.log classico sem fuso saem da mesma
+ * maquina, no mesmo relogio). Sem referencia, ou com arquivos discordando, fica
+ * UTC. O contexto declara o que foi feito.
  *
  * O parser nao tenta ser esperto: arquivo sem timestamp nenhum vira eventos com
  * tempo sintetico (ordem do arquivo), e a lacuna e declarada.
@@ -62,11 +65,14 @@ const TS_PATTERNS = [
     re: /(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2}):(\d{2})(?:[.,](\d{1,9}))?(Z|[+-]\d{2}:?\d{2})?/,
     ms: (m) => Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]) + frac(m[7]) - offsetMs(m[8]),
     tz: (m) => Boolean(m[8]),
+    // so offset numerico diz o fuso da maquina: "Z" e quem escolheu gravar em UTC
+    off: (m) => (m[8] && m[8] !== 'Z' ? offsetMs(m[8]) : null),
   },
   { // apache/nginx: [27/Nov/2026:04:47:19 -0300]
     re: /\[(\d{2})\/([A-Za-z]{3})\/(\d{4}):(\d{2}):(\d{2}):(\d{2})(?:\s*([+-]\d{4}))?\]/,
     ms: (m) => Date.UTC(+m[3], MONTHS[m[2].toLowerCase()] ?? 0, +m[1], +m[4], +m[5], +m[6]) - offsetMs(m[7]),
     tz: (m) => Boolean(m[7]),
+    off: (m) => (m[7] ? offsetMs(m[7]) : null),
   },
   { // nginx error log: 2026/11/27 04:47:19
     re: /(\d{4})\/(\d{2})\/(\d{2}) (\d{2}):(\d{2}):(\d{2})/,
@@ -287,6 +293,67 @@ export async function detectFormat(filePath) {
   return 'generic';
 }
 
+// ──────────────────────────────── fuso ───────────────────────────────────────
+
+/** -10800000 → "-03:00" */
+export function formatOffset(ms) {
+  const min = Math.round(ms / 60_000);
+  const a = Math.abs(min);
+  return `${min < 0 ? '-' : '+'}${String(Math.floor(a / 60)).padStart(2, '0')}:${String(a % 60).padStart(2, '0')}`;
+}
+
+/** O comeco do arquivo: que offsets numericos aparecem e se ha horario sem fuso. */
+async function sniffOffsets(filePath) {
+  const out = { numeric: new Set(), naive: false };
+  // journald e epoch (UTC por definicao): nao diz o fuso da maquina
+  if ((await detectFormat(filePath)) === 'journald') return out;
+  const hint = { last: -1 };
+  for (const raw of await head(filePath, 200)) {
+    const line = cleanLine(raw);
+    // o mesmo alcance do leitor: so conta o horario que ele vai usar
+    const t = findTimestamp(line, hint);
+    if (!t) continue;
+    if (!t.tz) {
+      out.naive = true;
+      continue;
+    }
+    const p = TS_PATTERNS[hint.last];
+    const off = p.off?.(p.re.exec(line)) ?? null;
+    if (off !== null) out.numeric.add(off);
+  }
+  return out;
+}
+
+/**
+ * Fuso para as linhas SEM fuso de um envio. O auth.log classico ("Nov 24
+ * 10:20:00") e o access.log do nginx ("[24/Nov/2026:10:11:20 -0300]") sao
+ * gravados pelo mesmo relogio da maquina: ler o primeiro como UTC poe o cron
+ * criado pelo web shell tres horas ANTES do proprio web shell. Se todo offset
+ * numerico do envio concorda, ele vale para as linhas sem fuso; se discordam
+ * (arquivos de maquinas diferentes, horario de verao no meio), fica UTC e a
+ * lacuna diz por que.
+ */
+export async function inferNaiveOffset(paths) {
+  const byOffset = new Map();
+  let naive = false;
+  for (const p of paths) {
+    const s = await sniffOffsets(p).catch(() => ({ numeric: new Set(), naive: false }));
+    naive ||= s.naive;
+    for (const o of s.numeric) {
+      if (!byOffset.has(o)) byOffset.set(o, new Set());
+      byOffset.get(o).add(basename(p));
+    }
+  }
+  if (!naive || !byOffset.size) return { offsetMs: 0, tz: null };
+  if (byOffset.size > 1) return { offsetMs: 0, tz: { conflict: [...byOffset.keys()].sort((a, b) => a - b).map(formatOffset) } };
+  const [[off, files]] = byOffset;
+  if (off === 0) return { offsetMs: 0, tz: null };
+  return { offsetMs: off, tz: { offset: formatOffset(off), from: [...files].slice(0, 5) } };
+}
+
+/** Fuso da propria maquina no instante dado (modo vigia: os arquivos sao dela). */
+export const hostOffsetMs = (ms) => -new Date(ms).getTimezoneOffset() * 60_000;
+
 // ─────────────────────────────── leitura ─────────────────────────────────────
 
 /**
@@ -319,7 +386,7 @@ const cleanLine = (raw) => {
 
 // ──────────────────────────────── csv ────────────────────────────────────────
 
-async function* iterateCsv(filePath, stats) {
+async function* iterateCsv(filePath, stats, naiveOffsetMs = 0) {
   const file = basename(filePath);
   const hint = { last: -1 };
   let header = null;
@@ -349,6 +416,10 @@ async function* iterateCsv(filePath, stats) {
       const t = findTimestamp(tsText, hint, 200);
       let ts_ms = t?.ms ?? null;
       if (t?.tz) stats.with_tz = (stats.with_tz ?? 0) + 1;
+      else if (t && naiveOffsetMs) {
+        ts_ms -= naiveOffsetMs;
+        stats.tz_assumed = (stats.tz_assumed ?? 0) + 1;
+      }
       if (ts_ms === null) {
         base ??= statSync(filePath).mtimeMs;
         ts_ms = base + lineNo;
@@ -463,7 +534,7 @@ async function* iterateJournald(filePath, stats) {
 
 // ─────────────────────────────── generico ────────────────────────────────────
 
-async function* iterateGeneric(filePath, stats) {
+async function* iterateGeneric(filePath, stats, naiveOffsetMs = 0) {
   const file = basename(filePath);
   const hint = { last: -1 };
   let open = null;
@@ -488,8 +559,13 @@ async function* iterateGeneric(filePath, stats) {
       if (t !== null) {
         const done = close();
         if (done) out.push(done);
+        let ts_ms = t.ms;
         if (t.tz) stats.with_tz = (stats.with_tz ?? 0) + 1;
-        open = { ts_ms: t.ms, line, line_no: lineNo, lines: [stripTimestamp(line, t)] };
+        else if (naiveOffsetMs) {
+          ts_ms -= naiveOffsetMs;
+          stats.tz_assumed = (stats.tz_assumed ?? 0) + 1;
+        }
+        open = { ts_ms, line, line_no: lineNo, lines: [stripTimestamp(line, t)] };
         stats.records += 1;
         continue;
       }
@@ -522,11 +598,12 @@ async function* iterateGeneric(filePath, stats) {
 /**
  * Ponto unico de entrada: detecta o formato e devolve o gerador de LOTES de
  * eventos (arrays em ordem do arquivo). `stats` e preenchido durante o consumo.
+ * `naiveOffsetMs`: fuso das linhas sem fuso (ver inferNaiveOffset); 0 = UTC.
  */
-export async function openSource(filePath) {
+export async function openSource(filePath, { naiveOffsetMs = 0 } = {}) {
   const format = await detectFormat(filePath);
   const stats = { file: basename(filePath), format, lines: 0, records: 0, preamble: 0, orphans: 0, bytes_read: 0 };
-  const batches = format === 'csv' ? iterateCsv(filePath, stats) : format === 'journald' ? iterateJournald(filePath, stats) : iterateGeneric(filePath, stats);
+  const batches = format === 'csv' ? iterateCsv(filePath, stats, naiveOffsetMs) : format === 'journald' ? iterateJournald(filePath, stats) : iterateGeneric(filePath, stats, naiveOffsetMs);
   return { format, stats, batches };
 }
 
@@ -535,21 +612,38 @@ export async function openSource(filePath) {
  * mesma limpeza do lote, sem multilinha (log de seguranca e uma linha por fato)
  * e sem guardar nada. `startLine`: numero da primeira linha entregue — a
  * evidencia clicavel rele o arquivo por esse numero. Linha sem data devolve null.
+ * `naiveOffset`: fuso da linha sem fuso, em ms (0 = UTC) ou funcao do instante
+ * (o vigia passa hostOffsetMs: o arquivo e da propria maquina).
  */
-export function createLineParser(file, { startLine = 0, format = 'texto' } = {}) {
+export function createLineParser(file, { startLine = 0, format = 'texto', naiveOffset = 0 } = {}) {
   const hint = { last: -1 };
   let lineNo = startLine;
+  const counts = { with_tz: 0, tz_assumed: 0 };
   // journald seguido em JSON: o mesmo leitor do arquivo exportado (confere _COMM)
   const jstats = { orphans: 0, records: 0 };
   const parse = (raw) => {
     lineNo += 1;
-    if (format === 'journald') return journalEvent(raw, file, lineNo, jstats);
+    if (format === 'journald') {
+      const ev = journalEvent(raw, file, lineNo, jstats);
+      if (ev) counts.with_tz += 1; // epoch: fuso explicito
+      return ev;
+    }
     const line = cleanLine(raw);
     if (!line || !line.trim()) return null;
     const t = findTimestamp(line, hint);
     if (t === null) return null;
-    return makeEvent({ ts_ms: t.ms, line, file, line_no: lineNo, message: stripTimestamp(line, t) });
+    let ts_ms = t.ms;
+    if (t.tz) counts.with_tz += 1;
+    else {
+      const off = typeof naiveOffset === 'function' ? naiveOffset(t.ms) : naiveOffset;
+      if (off) {
+        ts_ms -= off;
+        counts.tz_assumed += 1;
+      }
+    }
+    return makeEvent({ ts_ms, line, file, line_no: lineNo, message: stripTimestamp(line, t) });
   };
+  parse.counts = counts;
   parse.reset = (n = 0) => {
     lineNo = n;
   };

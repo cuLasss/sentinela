@@ -24,7 +24,7 @@ import { existsSync, accessSync, constants } from 'node:fs';
 import { basename, dirname } from 'node:path';
 import * as an from '../pipeline/analysis.js';
 import { createEngine } from '../pipeline/engine.js';
-import { createLineParser } from '../pipeline/generic.js';
+import { createLineParser, hostOffsetMs, formatOffset } from '../pipeline/generic.js';
 import { followFile, followJournal } from './follow.js';
 import { createNotifier, channelsFromEnv } from './notify.js';
 import { createDigest, nextDue } from './digest.js';
@@ -168,8 +168,9 @@ export function startVigia({ sources = process.env.SENTINELA_VIGIA_FONTES || 'au
     if (gen !== v.generation) return;
     if (source) remember(file, source, firstLine, lines);
     let parse = v.parsers.get(file);
-    // o journald chega em JSON: o leitor confere quem escreveu cada linha (_COMM)
-    if (!parse) v.parsers.set(file, (parse = createLineParser(file, { format: file === 'journald' ? 'journald' : 'texto' })));
+    // o journald chega em JSON: o leitor confere quem escreveu cada linha (_COMM).
+    // Linha sem fuso (auth.log classico) esta no relogio desta maquina: le no fuso dela
+    if (!parse) v.parsers.set(file, (parse = createLineParser(file, { format: file === 'journald' ? 'journald' : 'texto', naiveOffset: hostOffsetMs })));
     parse.reset(firstLine - 1);
     for (const raw of lines) {
       v.lines += 1;
@@ -184,7 +185,9 @@ export function startVigia({ sources = process.env.SENTINELA_VIGIA_FONTES || 'au
 
   function snapshot() {
     const sources = v.followers.map((f) => ({ file: f.stats.file, format: f.stats.kind === 'journald' ? 'journald' : 'texto', lines: f.stats.lines, records: f.stats.lines, orphans: 0, synthetic_timestamps: 0 }));
-    a.result = v.engine.result({ lines: { lines: v.lines, records: v.engine.stats().events, bytes: v.followers.reduce((s, f) => s + f.stats.bytes, 0) }, sources });
+    const counts = [...v.parsers.values()].reduce((s, p) => ({ with_tz: s.with_tz + (p.counts?.with_tz ?? 0), tz_assumed: s.tz_assumed + (p.counts?.tz_assumed ?? 0) }), { with_tz: 0, tz_assumed: 0 });
+    const tz = counts.tz_assumed ? { offset: formatOffset(hostOffsetMs(Date.now())), host: true } : null;
+    a.result = v.engine.result({ lines: { lines: v.lines, records: v.engine.stats().events, bytes: v.followers.reduce((s, f) => s + f.stats.bytes, 0), ...counts, tz }, sources });
     an.rebuildContext(a);
     a.updated_at = new Date().toISOString();
     // historico lido ao ligar: o notificador aprende, mas so avisa o que e recente

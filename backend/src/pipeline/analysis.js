@@ -23,7 +23,7 @@ import { pipeline } from 'node:stream/promises';
 import { Transform } from 'node:stream';
 import { createGunzip } from 'node:zlib';
 
-import { openSource } from './generic.js';
+import { openSource, inferNaiveOffset } from './generic.js';
 import { createEngine } from './engine.js';
 import { buildIncidentContext, renderContextForPrompt, fontesDoPrompt } from './context.js';
 import { loadRules, ruleMeta } from '../security/guard.js';
@@ -466,8 +466,10 @@ export async function run(a, { environment = {}, budgetTokens, silent = false } 
     prog.files_total = parseFiles.length;
     prog.bytes = parseFiles.reduce((s, f) => s + f.bytes, 0);
 
+    // linha sem fuso le no fuso que os outros arquivos do envio trazem (ou UTC)
+    const zone = await inferNaiveOffset(parseFiles.map((f) => f.path));
     const opened = [];
-    for (const f of parseFiles) opened.push(await openSource(f.path));
+    for (const f of parseFiles) opened.push(await openSource(f.path, { naiveOffsetMs: zone.offsetMs }));
 
     const engine = createEngine(guardRules());
     const refresh = () => {
@@ -492,13 +494,14 @@ export async function run(a, { environment = {}, budgetTokens, silent = false } 
     prog.stage = 'correlacionando';
 
     const sources = [];
-    const lines = { lines: 0, records: 0, orphans: 0, with_tz: 0, synthetic_timestamps: 0, bytes: prog.bytes };
+    const lines = { lines: 0, records: 0, orphans: 0, with_tz: 0, tz_assumed: 0, tz: zone.tz, synthetic_timestamps: 0, bytes: prog.bytes };
     for (const o of opened) {
       const s = o.stats;
       lines.lines += s.lines;
       lines.records += s.records;
       lines.orphans += s.orphans;
       lines.with_tz += s.with_tz ?? 0;
+      lines.tz_assumed += s.tz_assumed ?? 0;
       lines.synthetic_timestamps += s.synthetic_timestamps ?? 0;
       sources.push({ file: s.file, format: sourceKind(engine.kinds.get(s.file), s.format), lines: s.lines, records: s.records, orphans: s.orphans, synthetic_timestamps: s.synthetic_timestamps ?? 0 });
       prog.files_done += 1;

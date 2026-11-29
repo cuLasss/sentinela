@@ -412,6 +412,9 @@ export function createEngine(rules) {
         orphans: lines.orphans ?? 0,
         bytes: lines.bytes ?? null,
         with_tz: lines.with_tz ?? 0,
+        // linhas sem fuso lidas num fuso deduzido (e de onde ele veio)
+        tz_assumed: lines.tz_assumed ?? 0,
+        tz: lines.tz ?? null,
         synthetic_timestamps: lines.synthetic_timestamps ?? 0,
         ...counts,
         // linhas lidas como syslog, como acesso web e como texto que nao sabemos ler
