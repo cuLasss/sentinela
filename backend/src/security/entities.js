@@ -24,7 +24,7 @@
  */
 
 import { isPrivateIp } from './normalize.js';
-import { ROBOT } from './guard.js';
+import { ROBOT, OFFICE, officeLike, perUserFails } from './guard.js';
 
 const MAX_USERS = 200;
 const MAX_PATHS = 12;
@@ -61,6 +61,17 @@ function robotBurst(lines, now) {
   const median = gaps.length ? gaps[Math.floor(gaps.length / 2)] : null;
   return users.size >= ROBOT.users || (median !== null && median < ROBOT.medianGapMs);
 }
+/**
+ * Escritorio atras do mesmo IP (as mesmas regras de officeLike em guard.js):
+ * cada conta que errou poucas vezes entrou depois com a propria senha. Decidido
+ * no fim do lote: os logins das outras pessoas chegam depois do primeiro
+ */
+function officeActor(a) {
+  if (!a.ssh.burst_access || a.ssh.invalid_user || a.ssh.failed > KEEP_FAILS) return false;
+  const per = perUserFails(a.ssh.lines.map((l) => ({ user: l.user, ts: l.ts, w: l.w ?? 1, invalid: false })));
+  return officeLike(per, (user, after) => a.ssh.accepted.some((x) => x.user === user && x.ev?.ts_ms >= after && x.ev.ts_ms - after <= OFFICE.withinMs));
+}
+
 // e os de ssh-acesso-depois-de-erros.yml: 3 senhas erradas nos 30 min antes
 const RETRY_MIN = 3;
 const RETRY_WINDOW_MS = 30 * 60_000;
@@ -153,7 +164,7 @@ export function createActorIndex({ maxActors = 200_000 } = {}) {
             const now = Number.isFinite(ev.ts_ms) ? ev.ts_ms : a.ssh.recent.at(-1) ?? 0;
             for (let k = 0; k < Math.min(w, KEEP_FAILS); k++) a.ssh.recent.push(now);
             if (a.ssh.recent.length > KEEP_FAILS) a.ssh.recent.splice(0, a.ssh.recent.length - KEEP_FAILS);
-            a.ssh.lines.push({ ts: now, user: ev.user ?? null });
+            a.ssh.lines.push({ ts: now, user: ev.user ?? null, w });
             if (a.ssh.lines.length > KEEP_FAILS) a.ssh.lines.shift();
             if (ev.user && a.ssh.tried.size < MAX_TRIED) a.ssh.tried.add(ev.user);
             sample(a, ev, t);
@@ -268,7 +279,7 @@ export function createActorIndex({ maxActors = 200_000 } = {}) {
       return a.ssh.failed === 0 && a.ssh.invalid_user === 0 && webAttacks === 0 && a.web.scans === 0 && a.injection === 0;
     },
 
-    result({ invaders = new Set(), suspects = new Set(), catchAll = new Set() } = {}) {
+    result({ invaders = new Set(), suspects = new Set(), catchAll = new Set(), shellIps = null } = {}) {
       const list = [];
       const byRole = { invasor: 0, suspeito: 0, atacante: 0, ruido: 0, crawler: 0, legitimo: 0, normal: 0 };
       for (const a of actors.values()) {
@@ -280,6 +291,10 @@ export function createActorIndex({ maxActors = 200_000 } = {}) {
           for (const [bytes, count] of a.web.webshell_sizes) if (catchAll.has(bytes)) fake += count;
           a.web.webshell_real = a.web.webshell_ok - fake;
         }
+        // comando sem prova de que rodou (a home devolvida de novo, o mesmo tamanho
+        // para todo mundo): tentativa, nunca invasor por si so
+        if (shellIps && a.web.webshell_ok && !shellIps.has(a.ip)) a.web.webshell_real = 0;
+        a.ssh.office = officeActor(a);
         const r = classifyActor(a);
         a.role_by_rule = null;
         // a regra por IP nao enxerga a historia inteira; a Guarda enxerga: quem
@@ -325,6 +340,8 @@ export function createActorIndex({ maxActors = 200_000 } = {}) {
           users_sample: [...a.ssh.users].slice(0, 12),
           accepted: a.ssh.accepted,
           last_fail: a.ssh.last_fail ?? null,
+          // varias contas no mesmo IP, cada uma errando pouco e entrando (escritorio)
+          office: Boolean(a.ssh.office),
         },
         web: { ...a.web, ua: a.web.ua },
         injection: a.injection,
@@ -356,7 +373,7 @@ export function classifyActor(a) {
   // por chave nao esta varrendo nada
   const systematic = attempts >= 5 || a.ssh.tried.size >= 3 || webAttacks >= 3 || a.web.scans >= 5 || a.web.logins >= 10;
 
-  if (a.ssh.burst_access || (a.web.webshell_real ?? a.web.webshell_ok) > 0) {
+  if ((a.ssh.burst_access && !a.ssh.office) || (a.web.webshell_real ?? a.web.webshell_ok) > 0) {
     return { role: 'invasor', score: 10_000 + attempts + webAttacks * 5 };
   }
   // entrou E tentou: nunca "atacante sem sucesso" (ele entrou), e invasor so com prova

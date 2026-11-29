@@ -150,7 +150,7 @@ function Hero({ onLive }) {
             código aberto (MIT)
           </a>
           <span aria-hidden="true">·</span>
-          <span>107 testes automatizados</span>
+          <span>116 testes automatizados</span>
         </p>
       </div>
       <button type="button" className="ld-down" onClick={() => scrollToId('testar')} aria-label="Ir para o teste">
@@ -365,7 +365,7 @@ const SHIELD = [
   ['Processo sem poder', 'usuário sem shell e sem sudo; o disco, inclusive o próprio código, é somente leitura para ele.'],
   ['Tetos', 'memória e CPU limitadas pelo systemd; limites por visitante em análise, laboratório e IA.'],
   ['Modo demonstração', 'coleta via SSH e leitura de pastas do servidor ficam desligadas aqui.'],
-  ['Navegador', 'CSP só com a própria origem, HSTS, sem iframe, sem referrer.'],
+  ['Navegador', 'CSP só com a própria origem (nenhum script de terceiro), HSTS, não abre dentro de site alheio (frame-ancestors none) e o endereço da página não vaza para outros sites.'],
   ['Achou uma falha?', 'reporte em particular pelo GitHub (security.txt e SECURITY.md).'],
 ];
 
@@ -550,7 +550,7 @@ function Start({ onLive, onTool, notify }) {
           </article>
         </div>
         <p className="ld-repo">
-          <Icon name="book" size={18} /> Código aberto (MIT), regras em YAML e 107 testes:{' '}
+          <Icon name="book" size={18} /> Código aberto (MIT), regras em YAML e 116 testes:{' '}
           <a href={REPO} target="_blank" rel="noopener noreferrer">
             github.com/cuLasss/sentinela
           </a>

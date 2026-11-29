@@ -95,6 +95,9 @@ const SYSLOG_RE = /^([A-Za-z0-9][\w.-]*)\s+([A-Za-z0-9_][\w./@-]*?(?:\([\w-]+\))
 const ACCESS_RE = /^(?:[\w.-]+:\d+ )?(\S+) \S+ (\S+) \[[^\]]+\] "((?:[^"\\]|\\.)*)" (\d{3}) (\d+|-)(?: "((?:[^"\\]|\\.)*)" "((?:[^"\\]|\\.)*)")?/;
 const IPV4 = /^(?:25[0-5]|2[0-4]\d|1?\d?\d)(?:\.(?:25[0-5]|2[0-4]\d|1?\d?\d)){3}$/;
 const isIp = (s) => Boolean(s) && (IPV4.test(s) || (/^[0-9a-f:]+$/i.test(s) && s.includes(':')));
+// IPv4 mapeado em IPv6 (servico em dual-stack): "::ffff:203.0.113.10" e o IPv4.
+// Sem isso o mesmo atacante vira dois IPs e a forca bruta some da conta
+const unmapIp = (ip) => (ip && ip.length > 7 && ip.charCodeAt(0) === 58 ? ip.replace(/^::ffff:(?=(?:\d{1,3}\.){3}\d{1,3}$)/i, '') : ip);
 
 export function isPrivateIp(ip) {
   if (!ip) return false;
@@ -277,6 +280,9 @@ const WEB_ATTACKS = [
   ['shellshock', SHELLSHOCK_RE],
   // shell reverso pedido pela URL (o comando inteiro, sem separador antes)
   ['shell_reverso', /\/dev\/(?:tcp|udp)\/|\bbash\s+-i\b|\bnc(?:at)?\s+(?:-\w+\s+)*-e\s|\bmkfifo\s+\/tmp\//i],
+  // SSRF para o servico de metadados da nuvem (credenciais da maquina): nenhum
+  // visitante de verdade manda esse endereco num parametro
+  ['ssrf_metadata', /=\s*(?:(?:https?|gopher|dict):\/\/)?(?:169\.254\.169\.254|metadata\.google\.internal|100\.100\.100\.200|\[?fd00:ec2::254\]?)(?=$|[:/?&#])/i],
 ];
 // o comando que viaja na URL de um web shell: os nomes classicos (?cmd=, ?exec=)
 // e os curtos dos one-liners (system($_GET['c']), system($_GET[0])). Lido da URL
@@ -306,17 +312,56 @@ export function looksLikeCommand(value, { alone = false } = {}) {
   return alone && BARE_ALONE.has(first);
 }
 
+// script dentro de plugin, tema ou pasta de upload: ali o web shell usa qualquer
+// nome de parametro (hello.php?z=uname -a). Fora dessas pastas, so os nomes classicos
+const LOOSE_SHELL_ROUTE_RE = /\/(?:wp-content\/(?:plugins|themes|uploads)|uploads?|arquivos|anexos|files|user-?content)\/[^?#]*\.(?:php\d?|phtml|phar|jspx?|aspx?)$/i;
+const ANY_PARAM_RE = /[?&][^=&#]*=([^&#]*)/g;
+const SHELL_SYNTAX = /[;|&`<>]|\$\(/;
+
+/**
+ * Parametro de nome qualquer: so comando sem ambiguidade. Palavra solta so com
+ * o parametro sozinho na URL (?z=id, nunca ?orderby=id&order=asc); com
+ * argumento, so programa de shell com opcao (-a), caminho (/etc, ./x) ou nome
+ * de arquivo (config.php) — "find red shoes" e busca, nao comando.
+ */
+export function strictCommand(value, { alone = false } = {}) {
+  const s = String(value ?? '').trim();
+  if (!s || s.length > 2_000) return false;
+  if (/^\/(?:usr\/(?:local\/)?)?s?bin\/[\w.-]+/.test(s)) return true;
+  const syntax = SHELL_SYNTAX.test(s);
+  if (!syntax && !/\s/.test(s)) {
+    const w = s.toLowerCase();
+    return alone && (BARE_ALWAYS.has(w) || BARE_ALONE.has(w));
+  }
+  const [first, ...rest] = s.split(/\s+/);
+  if (!SHELL_PROGRAMS.has(first.toLowerCase().replace(/\.exe$/, ''))) return false;
+  return syntax || rest.some((a) => /^(?:--?\w|[/~.]|[\w-]+\.\w{1,5}$)/.test(a));
+}
+
 /** Comando que um web shell recebeu pela URL, ou null (parametro sem cara de comando). */
 function webshellCommand(target) {
   const q = target.indexOf('?');
   if (q === -1 || !SCRIPT_ROUTE_RE.test(target.slice(0, q))) return null;
   const query = target.slice(q + 1);
+  if (query.length > 4_096) return null;
   const alone = !query.includes('&');
-  for (const m of query.length > 4_096 ? [] : ('?' + query).matchAll(WEBSHELL_PARAM_RE)) {
+  for (const m of ('?' + query).matchAll(WEBSHELL_PARAM_RE)) {
     const cmd = safeDecode(m[1]).trim();
     if (looksLikeCommand(cmd, { alone })) return cmd;
   }
+  if (!LOOSE_SHELL_ROUTE_RE.test(target.slice(0, q))) return null;
+  for (const m of ('?' + query).matchAll(ANY_PARAM_RE)) {
+    const cmd = safeDecode(m[1]).trim();
+    if (strictCommand(cmd, { alone })) return cmd;
+  }
   return null;
+}
+
+/** Rota de um script (.php, .jsp, .aspx) sem a query, ou null. */
+export function scriptRouteOf(path) {
+  const q = String(path ?? '').indexOf('?');
+  const route = q === -1 ? String(path ?? '') : path.slice(0, q);
+  return SCRIPT_ROUTE_RE.test(route) ? route : null;
 }
 // pacote de dados servido pelo site: so quando o NOME entrega (arquivo oculto,
 // backup, dump) — catalogo.zip na pasta de uploads e download normal de site
@@ -589,8 +634,7 @@ function normalizeWeb(ev, m) {
   const cls = uaClass(ua);
 
   ev.kind = 'web';
-  // IPv4 mapeado em IPv6 (nginx/Node em dual-stack): "::ffff:203.0.113.10" e o IPv4
-  const addr = ip && ip.length > 7 && ip.charCodeAt(0) === 58 ? ip.replace(/^::ffff:(?=(?:\d{1,3}\.){3}\d{1,3}$)/i, '') : ip;
+  const addr = unmapIp(ip);
   ev.src_ip = isIp(addr) ? addr : null;
   ev.user = remoteUser && remoteUser !== '-' ? remoteUser : null;
   ev.http = {
@@ -667,6 +711,9 @@ function normalizeWeb(ev, m) {
   }
 }
 
+// RFC 5424 sem a hora: <PRI>VERSAO HOST APP PROCID MSGID DADOS-ESTRUTURADOS MSG
+const RFC5424_RE = /^<\d{1,3}>\d{1,2} (\S+) (\S+) (\S+) \S+ (?:-|(?:\[(?:[^\]\\]|\\.)*\])+)(?: ([\s\S]*))?$/;
+
 // rsyslog junta mensagens identicas seguidas: "message repeated 5 times: [ Failed ...]"
 const REPEATED_RE = /^message repeated (\d+) times: \[\s?([\s\S]*?)\s?\]\s*$/;
 
@@ -689,7 +736,8 @@ function normalizeSyslog(ev, m) {
     const f = LEGACY_PAM_FAIL_RE.exec(text);
     const sess = f ? null : LEGACY_PAM_SESSION_RE.exec(text);
     if (f) {
-      ev.src_ip = isIp(f[1]) ? f[1] : null;
+      const addr = unmapIp(f[1]);
+      ev.src_ip = isIp(addr) ? addr : null;
       ev.user = f[2] ?? null;
       ev.auth_method = 'password';
       applyType(ev, 'auth.ssh.failed', 'warning');
@@ -707,6 +755,7 @@ function normalizeSyslog(ev, m) {
       if (!r) continue;
       const { type, level, ...fields } = map(r);
       Object.assign(ev, fields);
+      if (ev.src_ip) ev.src_ip = unmapIp(ev.src_ip);
       if (ev.src_ip && !isIp(ev.src_ip)) ev.src_ip = null;
       applyType(ev, type, level);
       break;
@@ -756,6 +805,7 @@ function normalizeSyslog(ev, m) {
     if (!r) continue;
     const { type, level, ...fields } = o.map(r);
     Object.assign(ev, fields);
+    if (ev.src_ip) ev.src_ip = unmapIp(ev.src_ip);
     applyType(ev, type, level);
     return;
   }
@@ -792,7 +842,15 @@ export function normalizeEvent(ev) {
   const web = /^(?:[\w.-]+:\d+ )?[0-9a-f:.]+ /i.test(line) ? ACCESS_RE.exec(line) : null;
   if (web) normalizeWeb(ev, web);
   else {
-    const first = ev.multiline ? ev.message.split('\n', 1)[0] : ev.message;
+    let first = ev.multiline ? ev.message.split('\n', 1)[0] : ev.message;
+    // syslog RFC 5424 ("<38>1 <hora> web01 sshd 7010 - - Failed ..."; a hora o
+    // parser ja tirou): vira a linha classica "web01 sshd[7010]: Failed ..." (o \s
+    // tambem tira o BOM que a RFC permite antes da mensagem)
+    const rfc = first.charCodeAt(0) === 60 ? RFC5424_RE.exec(first) : null;
+    if (rfc) {
+      first = `${rfc[1]} ${rfc[2]}${rfc[3] !== '-' ? `[${rfc[3]}]` : ''}: ${(rfc[4] ?? '').replace(/^\s+/, '')}`;
+      ev.message = ev.multiline ? `${first}\n${ev.message.split('\n').slice(1).join('\n')}` : first;
+    }
     // nivel pela palavra-chave da linha (o parser nao calcula: num access log
     // o status ja diz tudo, e essa regex custaria um milhao de vezes)
     if (ev.level === null) ev.level = ev.source_level = detectLevel(first);

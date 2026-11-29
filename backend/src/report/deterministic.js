@@ -78,7 +78,8 @@ export function buildRuleReport(ctx) {
   // script que RODOU comando; exploracao com 200 sozinha e suspeita, nao porta
   // aberta (e o que a Guarda rebaixou como pagina padrao nao conta)
   const uploadAl = byRule('web-upload-executado').find((al) => !al.suppressed) ?? null;
-  const shellAls = byRule('web-shell').filter((al) => !al.suppressed);
+  // web shell sem prova de execucao (resposta igual a da pagina) nao e porta de entrada
+  const shellAls = byRule('web-shell').filter((al) => !al.suppressed && !al.unproven);
   const webUpload = uploadAl?.evidence[0] ?? null; // o envio (POST)
   const webEntry = uploadAl?.evidence.at(-1) ?? shellAls[0]?.evidence[0] ?? null;
   const entry = [sshEntry, webEntry].filter(Boolean).sort((a, b) => ev(a).ts.localeCompare(ev(b).ts))[0] ?? null;
@@ -119,7 +120,10 @@ export function buildRuleReport(ctx) {
   // quem entrou depois de errar a senha ou de atacar, sem prova de invasao
   const suspects = ctx.actors.filter((a) => a.role === 'suspeito');
   const susSessions = ctx.logins.filter((s) => s.suspicious > 0);
-  const suspectText = (a) => `${a.ip} entrou${a.ssh.accepted[0]?.user ? ` como ${a.ssh.accepted[0].user}` : ''}${a.ssh.failed ? ` depois de ${n(a.ssh.failed)} senha(s) errada(s)` : ' depois de atacar'} (${cite(a.evidence.slice(0, 2), a.ssh.accepted.slice(0, 1).map((x) => x.event_id))})`;
+  const suspectText = (a) =>
+    a.ssh.office
+      ? `${a.ip} entrou como ${list(uniq(a.ssh.accepted.map((x) => x.user).filter(Boolean)))}, cada conta depois das próprias senhas erradas (${n(a.ssh.failed)} no total), sem comando de pós-invasão: provável escritório atrás do mesmo IP (${cite(a.evidence.slice(0, 2), a.ssh.accepted.slice(0, 3).map((x) => x.event_id))})`
+      : `${a.ip} entrou${a.ssh.accepted[0]?.user ? ` como ${a.ssh.accepted[0].user}` : ''}${a.ssh.failed ? ` depois de ${n(a.ssh.failed)} senha(s) errada(s)` : ' depois de atacar'} (${cite(a.evidence.slice(0, 2), a.ssh.accepted.slice(0, 1).map((x) => x.event_id))})`;
 
   // ── linha do tempo: falhas, varreduras e execucoes do mesmo cron viram UMA
   // linha (com o intervalo inteiro), na posicao da primeira ──
@@ -210,6 +214,10 @@ export function buildRuleReport(ctx) {
     if (susSessions.length) parts.push(`${n(susSessions.length)} sessão(ões) de login rodaram comandos que merecem olhar humano [fonte:sessoes_de_login]: ${susSessions.slice(0, 3).map((s) => `${s.user} vindo de ${s.ip ?? '?'} em ${when(s.start_ts)} (${cite(s.start_event, s.commands.slice(0, 2))})`).join('; ')}.`);
     parts.push('A Guarda não abriu caso: nenhuma regra de severidade alta ligou esses eventos. Prioridade: confirmar com o dono de cada conta se o acesso e os comandos foram dele; se não foram, travar a conta e bloquear o IP.');
     resumo.push(parts.join(' '));
+  } else if (as.verdict === 'tentativa_sem_sucesso' && !ctx.funnel.actors_by_role.atacante && (ctx.alerts ?? []).some((al) => al.unproven)) {
+    // so comando de web shell sem prova de execucao: o que houve foi o pedido
+    const tries = ctx.alerts.filter((al) => al.unproven);
+    resumo.push(`${n(new Set(tries.map((al) => al.group?.src_ip).filter(Boolean)).size)} IP(s) mandaram comando de web shell pela URL e nada mostra que algum rodou: ${tries[0].reason} (${cite(tries[0].evidence.at(-1))}) [fonte:alertas]. Prioridade: abrir o script no servidor e conferir se ele executa o que chega no parâmetro.`);
   } else if (as.verdict === 'tentativa_sem_sucesso') {
     const atk = ctx.actors.filter((a) => a.role === 'atacante');
     resumo.push(`${n(ctx.funnel.actors_by_role.atacante)} IP(s) atacaram de forma sistemática e nenhum obteve acesso [fonte:funil]. O mais insistente foi ${atk[0]?.ip ?? 'n/d'}${atk[0] ? ` (${cite(atk[0].evidence.slice(0, 2))})` : ''}. Não há login aceito nem comando suspeito ligado a eles [fonte:sessoes_de_login]. Prioridade: reduzir a superfície (login só por chave, bloqueio automático de quem insiste).`);
@@ -322,18 +330,31 @@ export function buildRuleReport(ctx) {
       const tests = [];
       if (ids.some((id) => ['exec.download', 'exec.tmp_binary'].includes(kindOf(id)))) tests.push('calcular o sha256 dos arquivos baixados');
       if (ids.some((id) => ev(id).type === 'privesc.uid0_account')) tests.push('listar contas com UID 0 no /etc/passwd');
-      if (viaWeb) tests.push(`procurar outros scripts na pasta de uploads além de ${code(shellPath, 60)}`);
+      if (viaWeb) tests.push(`procurar outros scripts ${/\/wp-content\/(?:plugins|themes)\//i.test(shellPath ?? '') ? 'em wp-content/plugins e themes' : 'na pasta de uploads'} além de ${code(shellPath, 60)}`);
       if (cronIds.length) tests.push(`listar o crontab de ${list(uniq(cronIds.map((id) => ev(id).user)))} (\`crontab -l -u <conta>\`)`);
       if (exfilAls.length) tests.push('conferir o que havia nos arquivos baixados');
       if (!tests.length) tests.push('revisar os processos e os arquivos criados no período do caso');
+      // o "contra" sai do que o lote mostra: comando sem prova de execucao, todas
+      // as respostas do script do mesmo tamanho, mais de um script
+      const unprovenShell = caseAlerts.filter((al) => al.unproven);
+      const shellSizes = uniq(shellAls.flatMap((al) => al.evidence.map((id) => ev(id)?.http?.bytes)).filter((b) => Number.isFinite(b)));
+      const shellRoutes = uniq(shellAls.flatMap((al) => al.evidence.map((id) => routeOf(ev(id)?.http?.path ?? ''))).filter(Boolean));
+      const webAgainst =
+        shellCmds > 1 && shellSizes.length === 1
+          ? `todas as respostas do script têm o mesmo tamanho (${n(shellSizes[0])} bytes): a execução se apoia ${webUpload ? 'no envio do arquivo' : 'no script em pasta de upload'}, não na saída dos comandos`
+          : `nenhuma evidência contrária no contexto; os comandos chegaram ${shellRoutes.length > 1 ? `por ${shellRoutes.length} scripts` : 'todos pelo mesmo script'}, vindos de ${entryInternal ? 'IP da rede interna' : 'IP externo'}`;
       const against = caseLogins.some((s) => s.ambiguous)
         ? 'a atribuição de parte dos comandos é ambígua'
-        : caseLogins.length
-          ? 'nenhuma evidência contrária no contexto; os comandos estão atribuídos a uma única sessão'
-          : viaWeb
-            ? 'nenhuma evidência contrária no contexto; os comandos chegaram todos pelo mesmo script, vindos de IP externo'
-            : 'nenhuma evidência contrária no contexto';
-      out.push(`- **Ação de invasor** — cadeia ${lead.stages.map((s) => STAGE_LABEL[s] ?? s).join(' → ')}${mitre ? ` (técnicas ${mitre})` : ''}. A favor: ${caseAlerts.filter((al) => RANK[al.severity] >= 3).map((al) => `${al.title.toLowerCase()} (${cite(al.evidence.at(-1))})`).join('; ')}. Contra: ${against}. Teste: ${list(tests)}.`);
+        : unprovenShell.length
+          ? `parte dos comandos pelo site não tem prova de que rodou: ${unprovenShell[0].unproven_why ?? 'a resposta é a da página de sempre'} (${cite(unprovenShell[0].evidence.at(-1))})`
+          : caseLogins.length
+            ? 'nenhuma evidência contrária no contexto; os comandos estão atribuídos a uma única sessão'
+            : viaWeb
+              ? webAgainst
+              : caseAlerts.some((al) => al.raised)
+                ? 'o access log mostra o tamanho da resposta, não o conteúdo; o que saiu só o log da aplicação confirma'
+                : 'nenhuma evidência contrária no contexto';
+      out.push(`- **Ação de invasor** — cadeia ${lead.stages.map((s) => STAGE_LABEL[s] ?? s).join(' → ')}${mitre ? ` (técnicas ${mitre})` : ''}. A favor: ${caseAlerts.filter((al) => RANK[al.severity] >= 3).map((al) => `${al.title.toLowerCase()}${al.raised_why ? ` — ${al.raised_why}` : ''} (${cite(al.evidence.at(-1))})`).join('; ')}. Contra: ${against}. Teste: ${list(tests)}.`);
     } else if (invaders.length || susSessions.length || suspects.length) {
       const favor = [
         ...invaders.slice(0, 2).map((a) => `${a.ip} obteve acesso (${cite(a.evidence.slice(0, 2))})`),
@@ -343,10 +364,16 @@ export function buildRuleReport(ctx) {
       out.push(`- **Ação de invasor** — plausível, sem caso aberto. A favor: ${favor.join('; ')} [fonte:atores] [fonte:sessoes_de_login]. Contra: nenhuma regra de severidade alta casou; pode ser o dono da conta fazendo manutenção. Teste: confirmar com o dono da conta e revisar \`last\` e o histórico de comandos.`);
     } else if (ctx.actors.some((a) => a.role === 'atacante')) {
       out.push(`- **Ação de invasor** — tentativa sem sucesso: ${n(ctx.funnel.actors_by_role.atacante)} IP(s) com ataque sistemático [fonte:funil]. Contra: nenhum login aceito nem comando suspeito ligado a eles [fonte:sessoes_de_login]. Teste: confirmar que os IPs mais insistentes estão bloqueados.`);
+    } else if ((ctx.alerts ?? []).some((al) => al.unproven)) {
+      const al = ctx.alerts.find((x) => x.unproven);
+      out.push(`- **Ação de invasor** — tentativa de web shell, sem prova de execução: ${al.reason} (${cite(al.evidence.at(-1))}) [fonte:alertas]. Contra: a resposta não mostra saída de comando. Teste: abrir o script no servidor e conferir se ele executa o que chega no parâmetro.`);
     } else {
       out.push('- **Ação de invasor** — examinada e sem sustentação: nenhum ataque sistemático, acesso ou comando suspeito no lote [fonte:triagem].');
     }
     // 3. operacional / benigno
+    // o que o web shell rodou de fato, nao uma lista pronta
+    const SHELL_KIND = { 'exec.download': 'download', 'exec.tmp_binary': 'binário em pasta temporária', 'persistence.cron': 'agendamento', 'cred.file_read': 'leitura de senhas', 'collection.archive': 'compactação de dados', 'exec.reverse_shell': 'shell reverso', 'discovery.recon': 'reconhecimento' };
+    const shellKinds = uniq(ids.filter((id) => ev(id).via === 'webshell').flatMap((id) => [SHELL_KIND[ev(id).cmd_type], /\bsudo\b/.test(ev(id).cmd ?? '') ? 'sudo' : null]).filter(Boolean));
     const legit = ctx.logins.filter((s) => s.ip_role === 'legitimo');
     const crawl = ctx.background?.crawler;
     const benign = [];
@@ -356,7 +383,7 @@ export function buildRuleReport(ctx) {
     const discard = !lead
       ? 'É a explicação mais simples para o que não está em caso.'
       : viaWeb
-        ? 'Descartada como explicação do caso: o script foi enviado e executado a partir de IP externo, e o que ele rodou (download, agendamento, sudo) não é operação do site [fonte:casos].'
+        ? `Descartada como explicação do caso: ${webUpload ? 'o script foi enviado ao site e executado' : 'o script respondeu a comandos'} a partir de ${entryInternal ? 'IP da rede interna' : 'IP externo'}${shellKinds.length ? `, e o que ele rodou (${shellKinds.join(', ')}) não é operação do site` : ''} [fonte:casos].`
         : sshEntry && (entryActor?.ssh.failed || postAccess)
           ? `Descartada como explicação do caso: o acesso veio ${entryInternal ? 'da rede interna' : 'de IP externo'}${sshByPassword ? ', por senha' : ''}${entryActor?.ssh.failed ? ', depois de tentativas sistemáticas' : ''}${postAccess ? ', e foi seguido de comandos de pós-invasão' : ''} [fonte:casos].`
           : sshEntry

@@ -211,6 +211,40 @@ function capOf(doc, where, key = 'teto_sessao_por_chave') {
 // novo; gente leva 5 s ou mais por tentativa (o admin do juri 4: uma a cada 8 s)
 export const ROBOT = { users: 2, medianGapMs: 5_000, fails: 20 };
 
+const medianOf = (list) => {
+  if (!list.length) return null;
+  const s = [...list].sort((x, y) => x - y);
+  return s[Math.floor(s.length / 2)];
+};
+
+// Escritorio atras de um IP so (NAT): cada pessoa erra a PROPRIA senha poucas
+// vezes, em ritmo de gente, e entra logo depois com ela. Varias contas no mesmo
+// IP, mas toda conta que errou tambem entrou: nao e robo varrendo contas
+export const OFFICE = { maxFailsPerUser: 5, maxUsers: 10, withinMs: 30 * 60_000 };
+
+/** Toda conta da rajada errou pouco, sem pressa, e entrou depois da propria ultima falha? */
+export function officeLike(perUser, succeeded) {
+  if (!perUser || perUser.length < 2 || perUser.length > OFFICE.maxUsers) return false;
+  return perUser.every((u) => u.user && !u.invalid && u.fails <= OFFICE.maxFailsPerUser && (u.median_gap_ms === null || u.median_gap_ms >= ROBOT.medianGapMs) && succeeded(u.user, u.last_ms));
+}
+
+/** Falhas, ultima falha e ritmo de cada conta (null com contas demais: robo). */
+export function perUserFails(list) {
+  const by = new Map();
+  for (const e of list) {
+    if (!by.has(e.user)) {
+      if (by.size >= OFFICE.maxUsers) return null;
+      by.set(e.user, { user: e.user ?? null, fails: 0, last_ms: -Infinity, invalid: false, ts: [] });
+    }
+    const u = by.get(e.user);
+    u.fails += e.w;
+    if (e.ts > u.last_ms) u.last_ms = e.ts;
+    if (e.invalid) u.invalid = true;
+    u.ts.push(e.ts);
+  }
+  return [...by.values()].map(({ ts, ...u }) => ({ ...u, median_gap_ms: medianOf(ts.slice(1).map((t, i) => t - ts[i])) }));
+}
+
 /** Contas, ritmo e tamanho da rajada (etapa A de um temporal_ordered). */
 function burstStats(q, total) {
   const users = new Set();
@@ -223,7 +257,9 @@ function burstStats(q, total) {
   gaps.sort((x, y) => x - y);
   const median = gaps.length ? gaps[Math.floor(gaps.length / 2)] : null;
   const robot = users.size >= ROBOT.users || (median !== null && median < ROBOT.medianGapMs) || total >= ROBOT.fails;
-  return { users: users.size, median_gap_ms: median, fails: total, robot };
+  // por conta: no fim do lote, decide se e um escritorio atras do mesmo IP
+  const per_user = robot && users.size >= 2 ? perUserFails(q.map((e) => ({ user: e.user, ts: e.ts_ms, w: weight(e), invalid: Boolean(e.invalid_user) }))) : null;
+  return { users: users.size, median_gap_ms: median, fails: total, robot, per_user };
 }
 
 export function compileRule(doc, source = 'regra') {
@@ -591,10 +627,10 @@ export function createGuard(rules = loadRules()) {
      * devolve com 200 para qualquer caminho, como um SPA). Alerta que so se
      * sustenta num 200 desse tamanho nao prova execucao e cai para baixa.
      */
-    end({ catchAll = new Set(), cleanLogins = null, busyLogins = null, browsed = null } = {}) {
-      const suppressed = alerts.map(finalizeAlert).map((al) => suppressCatchAll(al, catchAll));
+    end({ catchAll = new Set(), cleanLogins = null, busyLogins = null, browsed = null, shells = null, successOf = null, exploits = null } = {}) {
+      const suppressed = alerts.map(finalizeAlert).map((al) => raiseAbnormal(requireExecution(suppressCatchAll(al, catchAll), shells), exploits));
       const capped = cleanLogins ? capCleanSessions(suppressed, cleanLogins) : suppressed;
-      const finalized = capBrowsing(capHumanBursts(capped, busyLogins), browsed);
+      const finalized = capBrowsing(capHumanBursts(capped, busyLogins, successOf), browsed);
       return { alerts: finalized, cases: buildCases(finalized), by_rule: summarizeByRule(finalized), dropped, catch_all: [...catchAll], suspects: suspectIps(finalized) };
     },
   };
@@ -670,17 +706,30 @@ function finalizeAlert(a) {
 // pos-invasao depois do login; sem isso cai para o teto e so levanta suspeita
 const POST_STAGES = new Set(['execucao', 'descoberta', 'escalada', 'persistencia', 'evasao', 'exfiltracao']);
 
-function capHumanBursts(alerts, busyLogins) {
+function capHumanBursts(alerts, busyLogins, successOf = null) {
   return alerts.map((al) => {
-    if (!al.human_cap || !al.burst || al.burst.robot || SEVERITY_RANK[al.severity] <= SEVERITY_RANK[al.human_cap]) return al;
+    if (!al.human_cap || !al.burst || SEVERITY_RANK[al.severity] <= SEVERITY_RANK[al.human_cap]) return al;
     const access = [...al.evidence].reverse().find((e) => ACCEPTED.has(e.event_type) || e.event_type?.startsWith('web.')) ?? al.evidence.at(-1);
+    // varias contas no mesmo IP, cada uma errando pouco e entrando: escritorio
+    const office = al.burst.robot && Boolean(successOf) && Boolean(access?.src_ip) && officeLike(al.burst.per_user, (user, after) => successOf(access.src_ip, user, after));
+    if (al.burst.robot && !office) return al;
     const lid = access?.login_id ?? null;
     const at = access?.ts_ms ?? 0;
     // pos-invasao: sessao do login com comando suspeito, ou outro alerta depois
     // do login ligado a ela (comando via sudo) ou ao mesmo IP
-    const post = (lid && busyLogins?.has(lid)) || alerts.some((o) => o !== al && !o.suppressed && SEVERITY_RANK[o.severity] >= SEVERITY_RANK.media && o.evidence.some((e) => e.ts_ms >= at && e.stage && POST_STAGES.has(e.stage) && ((lid && e.login_ids?.includes(lid)) || (access?.src_ip && e.src_ip === access.src_ip && e !== access))));
+    const post = (lid && busyLogins?.has(lid)) || alerts.some((o) => o !== al && !o.suppressed && SEVERITY_RANK[o.severity] >= SEVERITY_RANK.media && o.evidence.some((e) => e.ts_ms >= at && e.stage && POST_STAGES.has(e.stage) && !e.no_exec && ((lid && e.login_ids?.includes(lid)) || (access?.src_ip && e.src_ip === access.src_ip && e !== access))));
     if (post) return al;
     const b = al.burst;
+    if (office) {
+      const most = Math.max(...b.per_user.map((u) => u.fails));
+      return {
+        ...al,
+        severity: al.human_cap,
+        access_proof: 'suspeita',
+        capped: 'mesmo_ip_varias_pessoas',
+        reason: `${al.reason} — ${b.per_user.length} contas erraram poucas vezes cada (no máximo ${most}) e cada uma entrou logo depois com a própria senha, sem comando de pós-invasão: provavelmente pessoas atrás do mesmo IP (escritório, NAT), não robô (confirme com elas)`,
+      };
+    }
     const pace = b.median_gap_ms !== null ? `, uma a cada ~${fmtSpan(b.median_gap_ms)}` : '';
     const who = b.users === 1 ? 'numa conta só' : 'sem conta registrada';
     return {
@@ -770,6 +819,44 @@ function suppressCatchAll(al, catchAll) {
   };
 }
 
+// ─────────────────────── web shell sem prova de execucao ──────────────────────
+// O comando foi pedido pela URL, mas nada mostra que rodou (ver createShellProof
+// no motor): a resposta e a pagina de sempre, igual para todo mundo. Fica como
+// tentativa, sem provar acesso — robo mandando ?cmd=id para a home nao e invasao
+const NEEDS_EXECUTION = { 'web-shell': 'media', 'credenciais-lidas': 'baixa', 'agendamento-malicioso': 'baixa' };
+const shellHit = (e) => e.via === 'webshell' && e.http?.status >= 200 && e.http?.status < 300;
+
+function requireExecution(al, shells) {
+  if (!shells) return al;
+  const hits = al.evidence.filter(shellHit);
+  // a marca vale para o caso e para o acesso provado; recalculada a cada foto do ao vivo
+  for (const e of hits) e.no_exec = !shells.has(e);
+  const floor = NEEDS_EXECUTION[al.rule_id];
+  if (!floor || al.suppressed || !hits.length || hits.some((e) => !e.no_exec)) return al;
+  // o mesmo comando visto tambem no terminal (sudo) nao depende da resposta do site
+  if (al.evidence.some((e) => !e.http)) return al;
+  // a amostra de evidencia pode nao ter o comando provado do mesmo IP
+  if (al.rule_id === 'web-shell' && shells.ips.has(al.group.src_ip)) return al;
+  const last = hits.at(-1);
+  const why = shells.why(last) ?? 'nada mostra que o comando rodou';
+  const severity = SEVERITY_RANK[floor] < SEVERITY_RANK[al.severity] ? floor : al.severity;
+  const reason = al.rule_id === 'web-shell'
+    ? `${last.src_ip ?? '?'} mandou ${al.count.toLocaleString('pt-BR')} comando(s) para ${last.http.path.split('?')[0]} (último: ${last.cmd ?? '?'}), sem prova de que algum rodou: ${why}`
+    : `${al.reason} — pedido pela URL, sem prova de que rodou: ${why}`;
+  return { ...al, severity, access_proof: null, unproven: 'sem_prova_de_execucao', unproven_why: why, reason };
+}
+
+// ─────────────────── ataque respondido com resposta anormal ───────────────────
+// O 200 sozinho nao prova (ver web-exploracao-com-sucesso). Com a resposta fora
+// do normal (ver abnormal no motor: metadado da nuvem devolvido, megabytes de
+// UNION SELECT, um arquivo diferente a cada caminho pedido), prova: critico
+function raiseAbnormal(al, exploits) {
+  if (!exploits?.size || al.rule_id !== 'web-exploracao-com-sucesso' || al.suppressed) return al;
+  const why = exploits.get(al.group?.src_ip);
+  if (!why) return al;
+  return { ...al, severity: 'critica', case_title: 'Exploração do site com resposta fora do normal', raised: 'resposta_anormal', raised_why: why, reason: `${al.reason} — resposta fora do normal: ${why}` };
+}
+
 // ─────────────────────────────── casos ────────────────────────────────────────
 
 // ACESSO PROVADO e decisao da REGRA (campo prova_acesso no YAML), nao de "ter um
@@ -781,7 +868,7 @@ const ok2xx = (e) => e.http?.status >= 200 && e.http?.status < 300;
 // no site: o login que deu certo (redirecionou ou abriu o painel) e o script do
 // plugin respondendo — so contam dentro de regra que prova acesso
 const webAccess = (e) => (e.event_type === 'web.login_attempt' && e.http.status >= 300 && e.http.status < 400) || e.event_type === 'web.admin_panel' || (e.event_type === 'web.plugin_post' && ok2xx(e));
-const accessEvent = (e) => !e.catch_all && e.src_ip && (ACCEPTED.has(e.event_type) || (e.event_type === 'web.webshell' && e.via === 'webshell' && ok2xx(e)) || webAccess(e));
+const accessEvent = (e) => !e.catch_all && e.src_ip && (ACCEPTED.has(e.event_type) || (e.event_type === 'web.webshell' && e.via === 'webshell' && ok2xx(e) && !e.no_exec) || webAccess(e));
 
 function accessIpsOf(members) {
   const proven = members.filter((m) => m.access_proof === 'sempre' && !m.suppressed);
@@ -827,7 +914,8 @@ function alertKeys(al) {
     for (const ioc of iocs(ev.cmd)) keys.add(`ioc:${ioc}`);
     // o mesmo script malicioso do site, respondendo com sucesso, e a mesma porta
     // dos fundos — mesmo quando quem a usa chega de outro IP
-    if (ev.http && ev.http.status >= 200 && ev.http.status < 300 && (ev.event_type === 'web.plugin_post' || ev.attack?.some((x) => x === 'webshell' || x === 'script_em_uploads'))) keys.add(`script:${ev.http.path.split('?')[0]}`);
+    // (comando sem prova de execucao nao liga ninguem: a home respondendo a todos)
+    if (ev.http && ev.http.status >= 200 && ev.http.status < 300 && !ev.no_exec && (ev.event_type === 'web.plugin_post' || ev.attack?.some((x) => x === 'webshell' || x === 'script_em_uploads'))) keys.add(`script:${ev.http.path.split('?')[0]}`);
   }
   for (const [k, v] of Object.entries(al.group)) if (['user', 'target_user', 'conta'].includes(k)) keys.add(`conta:${host}|${v}`);
   return keys;

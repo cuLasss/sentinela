@@ -23,12 +23,26 @@ const SAFE_FILE = /^[\w.-]{1,120}$/;
 const SCRIPT = /\.(php\d?|phtml|phar|jspx?|aspx?|cgi)$/i;
 const isIp = (x) => IPV4.test(x) || (IPV6.test(x) && x.includes(':'));
 
-export function containmentSteps(c, alerts, events) {
+// paginas do proprio site: tirar do ar derruba o site (o invasor pode ter alterado o
+// arquivo, mas a saida e conferir, nao mover)
+const CORE_PAGE = /^(?:index|default|home|login|wp-[\w-]+|xmlrpc|admin-ajax)\.php\d?$/i;
+// IP que carrega boa parte do trafego do site e o proxy, o balanceador ou a CDN:
+// bloquear derruba o site para todo mundo
+const SHARED_SHARE = 0.3;
+
+export function containmentSteps(c, alerts, events, ov = null) {
   const ev = (id) => events?.[id];
   const evidence = alerts.flatMap((a) => a.evidence.map(ev)).filter(Boolean);
   const steps = [{ title: 'Guardar as provas antes de mexer em qualquer coisa', cmds: ['sudo tar czf /root/evidencias-$(date +%F-%H%M).tgz /var/log'] }];
 
-  const ips = c.entities.ips.filter((ip) => isIp(ip) && !PRIVATE.test(ip));
+  const webTotal = ov?.funnel?.web_requests ?? 0;
+  const shareOf = (ip) => {
+    const a = (ov?.actors ?? []).find((x) => x.ip === ip);
+    return webTotal >= 50 && a?.web?.requests ? a.web.requests / webTotal : 0;
+  };
+  const candidates = c.entities.ips.filter((ip) => isIp(ip) && !PRIVATE.test(ip));
+  const shared = candidates.filter((ip) => shareOf(ip) >= SHARED_SHARE);
+  const ips = candidates.filter((ip) => !shared.includes(ip));
   // caso com prova (critico, ou com o IP de acesso comprovado) fala em invasor; sem
   // prova, o login pode ter sido do proprio dono da conta: confirmar antes de bloquear
   const proven = c.severity === 'critica' || (c.entities.access_ips?.length ?? 0) > 0;
@@ -41,9 +55,17 @@ export function containmentSteps(c, alerts, events) {
       cmds: ips.map((ip) => `sudo ufw insert 1 deny from ${ip} || sudo ufw deny from ${ip}`),
       note: proven ? firewallNote : `Sem prova de invasão: confirme com o dono da conta que o acesso não foi dele (um IP de casa ou do escritório também erra senha). ${firewallNote}`,
     });
+  for (const ip of shared)
+    steps.push({
+      title: `Não bloqueie ${ip} no firewall`,
+      cmds: [],
+      note: `Ele responde por ${Math.round(shareOf(ip) * 100)}% das requisições do site: deve ser o proxy, o balanceador ou a CDN, e bloquear derruba o site para todo mundo. Descubra o IP real do visitante (cabeçalho X-Forwarded-For, no proxy) e bloqueie lá.`,
+    });
 
+  // cortar a saida so com execucao provada: o endereco que aparece numa URL foi
+  // escrito por quem fez a requisicao, nao prova que o servidor o contatou
   const out = (c.entities.iocs ?? []).filter((x) => IPV4.test(x) && !PRIVATE.test(x));
-  if (out.length) steps.push({ title: 'Cortar a saída para o servidor de onde vem a ferramenta', cmds: out.map((ip) => `sudo ufw insert 1 deny out to ${ip} || sudo ufw deny out to ${ip}`) });
+  if (out.length && proven) steps.push({ title: 'Cortar a saída para o servidor de onde vem a ferramenta', cmds: out.map((ip) => `sudo ufw insert 1 deny out to ${ip} || sudo ufw deny out to ${ip}`) });
 
   // chave SSH plantada: a porta dos fundos que sobrevive a troca de senha
   if (evidence.some((e) => e.type === 'persistence.ssh_key' || e.cmd_type === 'persistence.ssh_key'))
@@ -56,7 +78,13 @@ export function containmentSteps(c, alerts, events) {
   const scripts = [...new Set(evidence.filter((e) => e.http?.path && e.http.status < 400).map((e) => e.http.path.split('?')[0]).filter((p) => SCRIPT.test(p)))];
   for (const p of scripts.slice(0, 2)) {
     const name = p.split('/').pop();
-    if (SAFE_FILE.test(name)) {
+    if (CORE_PAGE.test(name)) {
+      steps.push({
+        title: `Conferir ${p} (sem tirar do ar)`,
+        cmds: [],
+        note: 'É uma página do próprio site: tirar do ar derruba o site. Compare o arquivo com o original (do backup ou do pacote do sistema) e veja se alguém o alterou; só troque pelo original se estiver diferente.',
+      });
+    } else if (SAFE_FILE.test(name)) {
       steps.push({
         title: `Tirar do ar o script ${p}`,
         cmds: [`sudo find / -xdev -type f -name '${name}' 2>/dev/null`, 'sudo install -d -m 700 /root/quarentena && sudo mv CAMINHO_ENCONTRADO /root/quarentena/'],
@@ -102,9 +130,9 @@ function CopyCmd({ cmd }) {
   );
 }
 
-export default function Containment({ c, alerts, events }) {
+export default function Containment({ c, alerts, events, ov = null }) {
   const [open, setOpen] = useState(false);
-  const steps = useMemo(() => containmentSteps(c, alerts, events), [c, alerts, events]);
+  const steps = useMemo(() => containmentSteps(c, alerts, events, ov), [c, alerts, events, ov]);
   if (steps.length < 2) return null;
   return (
     <>

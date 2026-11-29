@@ -5,10 +5,15 @@ description: >
   Requisição a um script com parâmetro de comando (?cmd=, ?exec=) respondida com
   sucesso (2xx). Web shell é controle remoto do servidor pelo navegador. Um site
   que devolve a mesma página para qualquer caminho não conta (página padrão).
+  Só vale como invasão com prova de que o comando rodou: resposta de tamanho
+  diferente da do mesmo script sem o comando, comandos diferentes com respostas
+  bem diferentes, ou script que chegou por envio (pasta de uploads, formulário,
+  plugin). Sem isso, o alerta cai para média e fica como tentativa.
 level: critical
 stage: persistencia
 case_title: Invasão pelo site (web shell)
-# o script respondeu (2xx) a um comando: o acesso esta provado
+# o script respondeu (2xx) a um comando E ha prova de execucao (ver
+# createShellProof no motor): o acesso esta provado
 prova_acesso: sempre
 tags: [attack.persistence, attack.t1505.003]
 detection:

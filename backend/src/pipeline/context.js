@@ -50,6 +50,10 @@ const plural = (k, one, many) => (k === 1 ? one : many);
 
 /** Por que um IP que entrou e suspeito, em uma frase (o que ele fez alem de entrar). */
 function suspectWhy(a) {
+  if (a.ssh.office) {
+    const who = [...new Set(a.ssh.accepted.map((x) => x.user).filter(Boolean))];
+    return `${a.ip} entrou em ${who.length} contas (${who.join(', ')}), cada uma depois de poucas senhas erradas da própria conta (${n(a.ssh.failed)} no total): pode ser um escritório atrás do mesmo IP — confirme com essas pessoas`;
+  }
   const acc = a.ssh.accepted[0];
   const as = acc?.user ? ` como ${acc.user}` : '';
   const web = Object.values(a.web.attacks ?? {}).reduce((s, k) => s + k, 0);
@@ -58,7 +62,7 @@ function suspectWhy(a) {
 }
 
 /** Avaliacao preliminar por regra: o ponto de partida que o modelo pode refutar. */
-export function assess({ actors, logins, bursts, cases = [] }) {
+export function assess({ actors, logins, bursts, cases = [], alerts = [] }) {
   const invasores = actors.top.filter((a) => a.role === 'invasor');
   const suspeitos = actors.top.filter((a) => a.role === 'suspeito');
   const atacantes = actors.top.filter((a) => a.role === 'atacante');
@@ -101,7 +105,8 @@ export function assess({ actors, logins, bursts, cases = [] }) {
       const login = (lead.evidence ?? []).some((e) => ACCEPTED.has(e.event_type));
       why.push(login ? `${lead.title}${more}: houve login aceito, sem prova de que foi o invasor — confirme com o dono da conta.` : `${lead.title}${more}: a Guarda abriu um caso, sem acesso comprovado.`);
     } else if (suspeitos.length) {
-      why.push(`${suspectWhy(suspeitos[0])}${suspeitos.length > 1 ? ` (e mais ${suspeitos.length - 1} IP${suspeitos.length > 2 ? 's' : ''})` : ''}: pode ser o dono da conta errando a senha — confirme com ele.`);
+      const tail = suspeitos[0].ssh.office ? '.' : ': pode ser o dono da conta errando a senha — confirme com ele.';
+      why.push(`${suspectWhy(suspeitos[0])}${suspeitos.length > 1 ? ` (e mais ${suspeitos.length - 1} IP${suspeitos.length > 2 ? 's' : ''})` : ''}${tail}`);
     } else if (invasores.length) {
       why.push(`${invasores.length} ${invasores.length > 1 ? 'IPs obtiveram' : 'IP obteve'} acesso depois de atacar, sem caso aberto pela Guarda.`);
     }
@@ -110,6 +115,12 @@ export function assess({ actors, logins, bursts, cases = [] }) {
     verdict = 'tentativa_sem_sucesso';
     severity = 'media';
     why.push(`${atacantes.length} ${atacantes.length > 1 ? 'IPs atacaram' : 'IP atacou'} de forma sistemática, sem conseguir acesso.`);
+  } else if (alerts.some((al) => al.unproven)) {
+    // comando de web shell pedido, sem prova de que rodou: tentativa, nao "sem sinal"
+    const ips = new Set(alerts.filter((al) => al.unproven).map((al) => al.group?.src_ip).filter(Boolean));
+    verdict = 'tentativa_sem_sucesso';
+    severity = 'media';
+    why.push(`${ips.size} ${ips.size > 1 ? 'IPs mandaram' : 'IP mandou'} comando de web shell pela URL, sem prova de que rodou (a resposta é a página de sempre, sem saída de comando).`);
   } else if (burstErrors.length) {
     verdict = 'problema_operacional';
     severity = burstErrors.some((b) => b.severity === 'alta') ? 'alta' : 'media';
@@ -163,7 +174,7 @@ export function buildIncidentContext(result, { budgetTokens = 12_000, environmen
   ids.seq = seq;
 
   const roleOf = new Map(actors.top.map((a) => [a.ip, a.role]));
-  const assessment = assess({ actors, logins, bursts, cases });
+  const assessment = assess({ actors, logins, bursts, cases, alerts });
   // nenhuma linha em formato que o Sentinela sabe ler (CloudTrail, Windows, log de
   // aplicacao): "sem sinal" soaria como "esta tudo bem". A verdade e "nao sei ler isto"
   const k = totals.kinds;
@@ -327,6 +338,7 @@ function actorView(a, tag) {
       users_sample: a.ssh.users_sample,
       accepted: a.ssh.accepted.map((x) => ({ user: x.user, method: x.method, ts: x.ts, event_id: tag(x.ev) })),
       last_fail: a.ssh.last_fail ? tag(a.ssh.last_fail) : null,
+      office: Boolean(a.ssh.office),
     },
     web: {
       requests: a.web.requests,

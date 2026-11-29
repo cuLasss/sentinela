@@ -294,7 +294,7 @@ export const CaseCard = memo(function CaseCard({ c, ov, onEvidence }) {
             ))}
           </ul>
         )}
-        <Containment c={c} alerts={alerts} events={ov.events} />
+        <Containment c={c} alerts={alerts} events={ov.events} ov={ov} />
       </div>
       <hr className="divider" />
       <div className="card-head" style={{ borderBottom: 0, paddingBottom: 4 }}>
