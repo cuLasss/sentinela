@@ -8,7 +8,7 @@
  *             "fotos" enquanto as linhas chegam; o lote chama uma vez, no fim,
  *             com final=true
  *
- * Um motor so, de proposito: o que o jurado ve no laboratorio ao vivo e
+ * Um motor so, de proposito: o que se ve no laboratorio ao vivo e
  * exatamente o que o upload produziria com as mesmas linhas.
  */
 

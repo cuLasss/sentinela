@@ -6,7 +6,7 @@ import { join } from 'node:path';
 
 /**
  * Logs escritos a mao, fora dos cenarios de demonstracao — do jeito que um
- * jurado curioso testaria. Cada achado tem o seu caso negativo ao lado: pegar o
+ * visitante curioso testaria. Cada achado tem o seu caso negativo ao lado: pegar o
  * ataque sem transformar o administrador em invasor.
  */
 const an = await import('../src/pipeline/analysis.js');
