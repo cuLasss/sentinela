@@ -224,8 +224,8 @@ export function createActorIndex({ maxActors = 200_000 } = {}) {
             if (w.status[cls] !== undefined) w.status[cls] += 1;
             w.ua[ev.http.ua_class] = (w.ua[ev.http.ua_class] ?? 0) + 1;
             w.ua_sample ??= ev.http.ua;
-            // senha errada no login do site (3xx costuma ser a certa)
-            if (t === 'web.login_attempt' && !(ev.http.status >= 300 && ev.http.status < 400)) w.logins += 1;
+            // senha errada no login do site (3xx costuma ser a certa; na API, o 2xx)
+            if (t === 'web.login_attempt' && !(ev.http.status >= 300 && ev.http.status < 400) && !(ev.login?.kind === 'api' && ev.http.status < 300)) w.logins += 1;
             else if (t === 'web.plugin_post') w.plugin_posts += 1;
             // entrou no painel: login que redirecionou ou o admin aberto
             if (t === 'web.admin_panel' || (t === 'web.login_attempt' && ev.http.status >= 300 && ev.http.status < 400)) w.admin += 1;

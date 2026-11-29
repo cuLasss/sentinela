@@ -1,0 +1,37 @@
+title: Muitos dados baixados da API logo depois do login forçado
+id: web-coleta-depois-do-login
+status: stable
+description: >
+  O IP cujo login outra regra provou (senha adivinhada depois de força bruta)
+  baixou, em seguida, vários MB de rotas de API ou de exportação. Página de API
+  tem KB; MB saindo de /api/.../export pela conta invadida é a base de dados
+  indo embora pela própria aplicação. Quem não invadiu nada não entra aqui:
+  download grande de usuário comum é uso do site.
+level: high
+stage: exfiltracao
+tags: [attack.collection, attack.t1213, attack.exfiltration, attack.t1041]
+# so o IP que ja entrou, e so o que veio depois do login (ver guard.js)
+exige_acesso_provado: true
+detection:
+  resposta:
+    event_type: web.request
+    http.method: [GET, POST]
+    http.status|gte: 200
+    http.status|lt: 300
+    # API, GraphQL ou exportacao; arquivo estatico do site (js, imagem) nao e dado
+    http.path|re: '^/(?:[\w.-]+/)*(?:api|v\d+|graphql|rest)(?:/|\?|$)|export|download|relatorio|report|dump|backup|\.(?:csv|xlsx?|json|ndjson|xml)(?:\?|$)'
+correlation:
+  type: value_sum
+  rules: [resposta]
+  field: http.bytes
+  group-by: [src_ip]
+  timespan: 1h
+  condition:
+    # alguns MB numa hora: muito acima de qualquer pagina de API
+    gte: 5242880
+summary: "{src_ip} baixou {total} de rotas de dados ({count} respostas, a última de {endpoint}) logo depois do login forçado"
+falsepositives:
+  - O dono da conta que errou muito a senha exportando um relatório grande logo depois de entrar (confira com ele)
+response:
+  - Encerrar as sessões e tokens da conta usada e bloquear o IP
+  - Ver quais registros as rotas baixadas devolvem: com dados pessoais, avaliar a comunicação à ANPD (LGPD, art. 48)

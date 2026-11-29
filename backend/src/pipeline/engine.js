@@ -13,7 +13,7 @@
  */
 
 import { createBurstSessionizer, createSignatureIndex } from './sessionize.js';
-import { normalizeEvent, isSensitivePath, scriptRouteOf, STAGES } from '../security/normalize.js';
+import { normalizeEvent, isSensitivePath, scriptRouteOf, webLoginOk, STAGES } from '../security/normalize.js';
 import { createActorIndex } from '../security/entities.js';
 import { createLoginTracker } from '../security/logins.js';
 import { createGuard, OFFICE, KNOWN_OWNER } from '../security/guard.js';
@@ -23,10 +23,11 @@ const WEB_ATTACK_TYPES = new Set(['web.attack', 'web.webshell', 'web.scan', 'web
 const iso = (ms) => (Number.isFinite(ms) ? new Date(Math.floor(ms)).toISOString() : null);
 // login por chave: a senha adivinhada por robo nao abre esse tipo de sessao
 const KEY_METHODS = new Set(['publickey', 'hostbased', 'gssapi-with-mic']);
-// acesso que deu certo: login SSH aceito, login do site que redirecionou, o admin
-// aberto, o script do plugin respondendo (o mesmo criterio de webAccess na Guarda)
+// acesso que deu certo: login SSH aceito, login do site que redirecionou (ou, na
+// API, respondeu 2xx), o admin aberto, o script do plugin respondendo (o mesmo
+// criterio de webAccess na Guarda)
 const ACCESS_TYPES = new Set(['auth.ssh.accepted', 'auth.ssh.root_accepted', 'web.admin_panel']);
-const isAccess = (e) => ACCESS_TYPES.has(e.event_type) || (e.event_type === 'web.login_attempt' && e.http.status >= 300 && e.http.status < 400) || (e.event_type === 'web.plugin_post' && e.http.status >= 200 && e.http.status < 300);
+const isAccess = (e) => ACCESS_TYPES.has(e.event_type) || webLoginOk(e) || (e.event_type === 'web.plugin_post' && e.http.status >= 200 && e.http.status < 300);
 
 // ───────────────────── prova de execucao do web shell ─────────────────────
 // "?cmd=id → 200" so prova que o comando rodou quando a resposta veio de quem

@@ -1,0 +1,46 @@
+title: Login no app ou na API do site depois de força bruta
+id: web-login-app-depois-de-forca-bruta
+status: stable
+description: >
+  O mesmo IP errou a senha várias vezes no mesmo endpoint de login do app ou da
+  API (/login, /api/auth/login, /oauth/token, /session) e o endpoint respondia
+  401, 403 ou 429; logo depois, respondeu 2xx. É a senha adivinhada (ou a
+  credencial vazada que funcionou). Endpoint que já respondia 2xx a esse IP
+  antes (formulário que devolve 200 à senha errada, escritório atrás de um IP,
+  o app do dono) não conta. Em ritmo de gente e sem nada depois, é suspeita,
+  não prova.
+case_title: Invasão de conta do site por força bruta no login
+# o 2xx depois da rajada de 4xx no mesmo endpoint prova o acesso
+prova_acesso: sempre
+level: high
+# sem sinal de robo (ritmo de maquina ou 20+ tentativas) e sem nada depois: media
+teto_sem_sinal_de_robo: medium
+stage: acesso_inicial
+tags: [attack.credential_access, attack.t1110.001, attack.t1110.004, attack.initial_access, attack.t1078]
+detection:
+  falhas:
+    # WordPress fica de fora: la o 200 e a tela de login de novo
+    event_type: web.login_attempt
+    login.kind: [form, api]
+    http.status|gte: 400
+  acesso:
+    event_type: web.login_attempt
+    login.kind: [form, api]
+    http.status|gte: 200
+    http.status|lt: 300
+correlation:
+  type: temporal_ordered
+  rules: [falhas, acesso]
+  # o mesmo endpoint: o 2xx de outra rota nao responde as senhas erradas
+  group-by: [src_ip, login.route]
+  timespan: 15m
+  min-count:
+    falhas: 10
+  acesso-inedito: 24h
+summary: "{a_count} senhas recusadas em {endpoint} vindas de {src_ip} e, {gap} depois da última, o login deu certo ({endpoint} → {status})"
+falsepositives:
+  - O dono da conta errando a senha muitas vezes antes de acertar (confira o IP e o ritmo)
+  - Cliente do app repetindo a renovação de um token vencido no /oauth/token e o usuário entrando de novo (confira o User-Agent)
+response:
+  - Trocar a senha da conta que entrou e encerrar as sessões e os tokens abertos dela
+  - Exigir segundo fator e limitar as tentativas de login por IP e por conta

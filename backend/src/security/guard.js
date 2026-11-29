@@ -3,8 +3,8 @@
  *
  * Sem a Guarda, o Sentinela so reage ao log que alguem resolveu olhar. Com ela,
  * cada evento normalizado passa por regras declarativas em YAML (no estilo
- * Sigma, com os tipos de correlacao do Sigma 2: event_count, value_count e
- * temporal_ordered) e o que casar vira ALERTA com as linhas que o dispararam.
+ * Sigma, com os tipos de correlacao do Sigma 2: event_count, value_count,
+ * value_sum e temporal_ordered) e o que casar vira ALERTA com as linhas que o dispararam.
  * Alertas que compartilham um IP, uma sessao de login ou uma conta sao a MESMA
  * historia: viram um CASO, com as fases do ataque em ordem.
  *
@@ -20,7 +20,10 @@
  *   correlation: type, rules, group-by, timespan, condition/min-count, field,
  *                aliases (mesmo ator com campos diferentes em cada etapa)
  *                temporal_ordered: max-count (teto da etapa A), min-span (as
- *                falhas espalhadas por pelo menos esse tempo)
+ *                falhas espalhadas por pelo menos esse tempo), acesso-inedito
+ *                (a etapa B so vale se o grupo nao teve outra etapa B nesse
+ *                tempo antes: login que ja respondia 2xx a esse IP nao prova nada)
+ *                value_sum: soma do campo `field` no grupo dentro do timespan
  *                distributed_then_access: min-distinct, min-distinct-user,
  *                min-fails-one-ip e acesso (errou: quem entrou tambem errou;
  *                novo: quem entrou nao tinha errado nenhuma)
@@ -39,6 +42,8 @@
  *                root, em ritmo de maquina, e o login aceito foi como root
  *   teto_sem_ataque_sistematico: nivel maximo quando nenhum IP do alerta atacou
  *                de forma sistematica (o recado para a IA sozinho e tentativa)
+ *   exige_acesso_provado: a regra so olha eventos de IP cujo acesso outra regra
+ *                (prova_acesso: sempre) ja provou, e depois desse acesso
  *   falsepositives, response
  *
  * Nivel critical e PROVA: so regra que confirma o incidente sozinha (acesso do
@@ -53,13 +58,13 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { join, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse as parseYaml } from 'yaml';
-import { STAGES, isPrivateIp } from './normalize.js';
+import { STAGES, isPrivateIp, webLoginOk } from './normalize.js';
 
 export const RULES_DIR = process.env.SENTINELA_RULES ?? fileURLToPath(new URL('../../rules/', import.meta.url));
 
 const LEVELS = { informational: 'info', low: 'baixa', medium: 'media', high: 'alta', critical: 'critica' };
 export const SEVERITY_RANK = { info: 0, baixa: 1, media: 2, alta: 3, critica: 4 };
-const CORRELATIONS = new Set(['event_count', 'value_count', 'temporal_ordered', 'distributed_then_access']);
+const CORRELATIONS = new Set(['event_count', 'value_count', 'value_sum', 'temporal_ordered', 'distributed_then_access']);
 // rsyslog junta falhas identicas: "message repeated 5 times: [ Failed password ... ]"
 // sao cinco tentativas, nao uma
 const weight = (e) => (e.repeat > 1 ? e.repeat : 1);
@@ -319,8 +324,9 @@ export function compileRule(doc, source = 'regra') {
       // um IP so que martelou a conta (forca bruta concentrada, nao spray)
       minFailsOneIp: Number(c['min-fails-one-ip'] ?? 0),
       access: c.acesso ?? 'errou',
+      freshAccess: c['acesso-inedito'] ? parseDuration(c['acesso-inedito'], `${where}.correlation.acesso-inedito`) : 0,
     };
-    if (c.type === 'value_count' && !correlation.field) throw new Error(`${where}: value_count precisa de correlation.field`);
+    if ((c.type === 'value_count' || c.type === 'value_sum') && !correlation.field) throw new Error(`${where}: ${c.type} precisa de correlation.field`);
     if (!['errou', 'novo'].includes(correlation.access)) throw new Error(`${where}: correlation.acesso "${c.acesso}" invalido (use errou ou novo)`);
   } else {
     const expr = doc.detection.condition ?? (names.size === 1 ? [...names][0] : null);
@@ -360,6 +366,8 @@ export function compileRule(doc, source = 'regra') {
     browseCap: capOf(doc, where, 'teto_se_navegou'),
     // o dono do painel (entrou sem errar senha, navegou no admin, nada hostil): cai para este nivel
     ownerCap: capOf(doc, where, 'teto_dono_do_painel'),
+    // so IP com acesso ja provado por outra regra (o que ele fez depois de entrar)
+    needsAccess: doc.exige_acesso_provado === true,
     falsepositives: doc.falsepositives ?? [],
     response: doc.response ?? [],
     window: correlation?.window ?? parseDuration(doc.dedup ?? '30m', `${where}.dedup`),
@@ -427,6 +435,8 @@ export function createGuard(rules = loadRules()) {
   let dropped = 0;
   let high = 0; // alertas altos/criticos ja levantados (o ao vivo freia neles)
   let seq = 0;
+  // IP → primeiro acesso provado (regra com prova_acesso: sempre): exige_acesso_provado
+  const accessAt = new Map();
 
   for (const r of rules) {
     if (!r.eventTypes) generic.push(r);
@@ -446,6 +456,7 @@ export function createGuard(rules = loadRules()) {
   };
 
   function raise(rule, g, ev, { count = 1, seed = [], vars = {} } = {}) {
+    if (rule.accessProof === 'sempre' && ev.src_ip && accessEvent(ev) && !accessAt.has(ev.src_ip) && accessAt.size < MAX_KEYS_PER_RULE) accessAt.set(ev.src_ip, ev.ts_ms);
     const okey = `${rule.id}|${g.key}`;
     const cur = open.get(okey);
     if (cur && ev.ts_ms - cur.last_ms <= rule.window) {
@@ -513,6 +524,8 @@ export function createGuard(rules = loadRules()) {
 
   function evaluate(rule, ev) {
     const c = rule.correlation;
+    // o que o IP fez DEPOIS de entrar: quem nao entrou (ou antes de entrar) nao conta
+    if (rule.needsAccess && !(ev.src_ip && accessAt.get(ev.src_ip) <= ev.ts_ms)) return;
     if (!c) {
       const cache = {};
       const sel = (name) => (cache[name] ??= rule.selections[name].match(ev));
@@ -551,6 +564,32 @@ export function createGuard(rules = loadRules()) {
       if (st.q.length < EVIDENCE_HEAD) push(st, ev);
       within(st, ev.ts_ms, c.window);
       if (st.values.size >= c.gte) raise(rule, g, ev, { count: st.values.size, seed: st.q, vars: { distinct: st.values.size } });
+      return;
+    }
+
+    // value_sum: soma de um campo (bytes da resposta) no grupo dentro da janela.
+    // Alerta aberto so cresce: a soma segue nele, nao na fila
+    if (c.type === 'value_sum') {
+      if (!c.rules.some((n) => rule.selections[n].match(ev))) return;
+      const g = groupKey(rule, ev);
+      if (!g) return;
+      const v = Number(fieldOf(ev, c.field)) || 0;
+      const cur = open.get(`${rule.id}|${g.key}`);
+      if (cur && ev.ts_ms - cur.last_ms <= c.window) {
+        raise(rule, g, ev);
+        cur.vars.sum += v;
+        return;
+      }
+      const st = stateOf(rule, g.key);
+      st.q.push(ev);
+      st.sum = (st.sum ?? 0) + v;
+      while (st.q.length && ev.ts_ms - st.q[0].ts_ms > c.window) st.sum -= Number(fieldOf(st.q.shift(), c.field)) || 0;
+      if (st.q.length > 5000) st.sum -= st.q.splice(EVIDENCE_HEAD, st.q.length - 5000).reduce((s, e) => s + (Number(fieldOf(e, c.field)) || 0), 0);
+      if (st.sum >= c.gte) {
+        raise(rule, g, ev, { count: st.q.length, seed: st.q.slice(0, -1), vars: { sum: st.sum } });
+        st.q = [];
+        st.sum = 0;
+      }
       return;
     }
 
@@ -611,7 +650,15 @@ export function createGuard(rules = loadRules()) {
     if (rule.selections[b].match(ev)) {
       const g = groupKey(rule, ev, b);
       if (!g) return;
-      const st = state.get(rule.id).get(g.key);
+      let st = state.get(rule.id).get(g.key);
+      if (c.freshAccess) {
+        // o mesmo endpoint ja respondia 2xx a esse IP (formulario que devolve 200
+        // a senha errada, escritorio atras de um IP, o app do dono): 2xx nao prova
+        st ??= stateOf(rule, g.key);
+        const seen = st.last_b !== undefined && ev.ts_ms - st.last_b <= c.freshAccess;
+        st.last_b = ev.ts_ms;
+        if (seen) return;
+      }
       if (!st) return;
       within(st, ev.ts_ms, c.window);
       const need = Number(c.minCount[a] ?? 1);
@@ -653,7 +700,7 @@ export function createGuard(rules = loadRules()) {
     end({ catchAll = new Set(), cleanLogins = null, quietLogins = null, busyLogins = null, browsed = null, shells = null, successOf = null, exploits = null, panelOwner = null, knownOwner = null, systematic = null } = {}) {
       const suppressed = alerts.map(finalizeAlert).map((al) => capLone(raiseRobotRoot(capSearch(raiseAbnormal(requireExecution(suppressCatchAll(al, catchAll), shells), exploits))), systematic));
       const capped = cleanLogins ? capCleanSessions(suppressed, cleanLogins, quietLogins) : suppressed;
-      const finalized = capKnownOwner(capPanelOwner(capBrowsing(capHumanBursts(capped, busyLogins, successOf), browsed), panelOwner), knownOwner).map(raiseSelfErase);
+      const finalized = requireProvenAccess(capKnownOwner(capPanelOwner(capBrowsing(capHumanBursts(capped, busyLogins, successOf), browsed), panelOwner), knownOwner).map(raiseSelfErase));
       return { alerts: finalized, cases: buildCases(finalized), by_rule: summarizeByRule(finalized), dropped, catch_all: [...catchAll], suspects: suspectIps(finalized) };
     },
   };
@@ -692,6 +739,8 @@ function finalizeAlert(a) {
     uid: trigger.forged?.uid ?? '?',
     ...Object.fromEntries(Object.entries(a.group).map(([k, v]) => [k, v])),
     ...a.vars,
+    // value_sum de bytes: o total que o alerta somou
+    ...(a.vars.sum !== undefined ? { total: fmtBytes(a.vars.sum) } : {}),
   };
   const reason = r.summary ? interpolate(r.summary, vars) : `${vars.count} evento(s) casaram a regra entre ${vars.first} e ${vars.last}`;
   return {
@@ -723,6 +772,7 @@ function finalizeAlert(a) {
     account_owner_cap: r.accountOwnerCap,
     robot_root_level: r.robotRootLevel,
     lone_cap: r.loneCap,
+    needs_access: r.needsAccess,
     burst: a.vars.burst ?? null,
   };
 }
@@ -913,6 +963,22 @@ function raiseSelfErase(al) {
   return { ...al, severity: 'critica', case_title: 'Acesso escondido: a sessão apagou o próprio rastro do log', raised: 'apagou_o_proprio_rastro', reason: `${al.reason} — o comando apaga do log o rastro da própria sessão que o rodou (${e.self_erase}): quem entrou está escondendo o próprio acesso` };
 }
 
+// ─────────────────── o que veio depois de um acesso que caiu ─────────────────
+// exige_acesso_provado olha o IP no momento em que o login provou o acesso. Se
+// no fim esse login ficou sem prova (ritmo de gente, sem nada depois), o que
+// veio depois dele e uso comum: sai da historia e fica so auditavel
+function requireProvenAccess(alerts) {
+  if (!alerts.some((al) => al.needs_access)) return alerts;
+  return alerts.map((al) => {
+    if (!al.needs_access || al.suppressed) return al;
+    const ip = al.group?.src_ip;
+    const first = al.evidence[0]?.ts_ms ?? -Infinity;
+    const backed = alerts.some((o) => o !== al && o.access_proof === 'sempre' && !o.suppressed && o.evidence.some((e) => e.src_ip === ip && e.ts_ms <= first && accessEvent(e)));
+    if (backed) return al;
+    return { ...al, severity: 'baixa', capped: 'acesso_sem_prova', reason: `${al.reason} — o login de antes ficou sem prova de invasão (ritmo de gente, nada depois): sozinho, o volume é uso comum do site` };
+  });
+}
+
 /** IPs cujo login um alerta apontou como acesso SUSPEITO (prova_acesso: suspeita). */
 function suspectIps(alerts) {
   const out = new Set();
@@ -991,9 +1057,9 @@ function raiseAbnormal(al, exploits) {
 // comando). "com_outro": so quando o caso ja tem outra prova (conta criada e usada).
 const ACCEPTED = new Set(['auth.ssh.accepted', 'auth.ssh.root_accepted']);
 const ok2xx = (e) => e.http?.status >= 200 && e.http?.status < 300;
-// no site: o login que deu certo (redirecionou ou abriu o painel) e o script do
-// plugin respondendo — so contam dentro de regra que prova acesso
-const webAccess = (e) => (e.event_type === 'web.login_attempt' && e.http.status >= 300 && e.http.status < 400) || e.event_type === 'web.admin_panel' || (e.event_type === 'web.plugin_post' && ok2xx(e));
+// no site: o login que deu certo (redirecionou, abriu o painel ou, na API,
+// respondeu 2xx) e o script do plugin respondendo — so contam dentro de regra que prova acesso
+const webAccess = (e) => webLoginOk(e) || e.event_type === 'web.admin_panel' || (e.event_type === 'web.plugin_post' && ok2xx(e));
 const accessEvent = (e) => !e.catch_all && e.src_ip && (ACCEPTED.has(e.event_type) || (e.event_type === 'web.webshell' && e.via === 'webshell' && ok2xx(e) && !e.no_exec) || webAccess(e));
 
 function accessIpsOf(members) {

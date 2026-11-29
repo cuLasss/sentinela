@@ -40,6 +40,9 @@ function story(c, alerts, ctx) {
   return `${sentence(lead.reason)}.`;
 }
 
+// dado saindo: o pacote baixado do site ou os MB tirados da API pela conta invadida
+const DATA_OUT = new Set(['web-exfiltracao', 'web-coleta-depois-do-login']);
+
 /** As 3 ou 4 coisas a fazer AGORA, na ordem em que importam. */
 export function actionsFor(c, alerts, ctx) {
   const ev = (id) => ctx.events[id];
@@ -55,7 +58,7 @@ export function actionsFor(c, alerts, ctx) {
   if (cron) out.push(`Apague a linha maliciosa do cron de ${cron.user} (crontab -e -u ${cron.user})`);
   const humans = c.entities.users.filter((u) => !SERVICE_ACCOUNT.test(u));
   if (humans.length) out.push(`Trave a conta ${list(humans.slice(0, 2))} e troque a senha`);
-  if (alerts.some((a) => a.rule_id === 'web-exfiltracao')) out.push('Veja o que saiu: com dados pessoais, avalie a comunicação à ANPD (LGPD, art. 48)');
+  if (alerts.some((a) => DATA_OUT.has(a.rule_id))) out.push('Veja o que saiu: com dados pessoais, avalie a comunicação à ANPD (LGPD, art. 48)');
   out.push('Copie /var/log para fora do servidor antes de limpar');
   return out.slice(0, 4);
 }
@@ -169,7 +172,7 @@ export function createNotifier({ minSeverity = 'alta', channels = [], link = nul
           const newStages = c.stages.filter((s) => !rec.stages.has(s));
           const newAlerts = alerts.filter((a) => !rec.alerts.has(keyOf(a)) && SEV[a.severity] >= SEV.alta);
           const newIps = c.entities.ips.filter((ip) => !rec.ips.has(ip));
-          const exfil = newAlerts.filter((a) => a.rule_id === 'web-exfiltracao');
+          const exfil = newAlerts.filter((a) => DATA_OUT.has(a.rule_id));
           const sevUp = SEV[c.severity] > SEV[rec.severity];
           const stageMovers = alerts.filter((a) => (a.stages ?? [a.stage]).some((s) => newStages.includes(s)));
           const ipMovers = alerts.filter((a) => a.evidence.some((id) => newIps.includes(ctx.events[id]?.src_ip)));

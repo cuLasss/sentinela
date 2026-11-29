@@ -2,17 +2,19 @@ title: Força bruta no login do site
 id: web-forca-bruta-login
 status: stable
 description: >
-  O mesmo IP mandou muitas senhas ao formulário de login do site
-  (/wp-login.php, /xmlrpc.php, /login) em poucos minutos, sem entrar. É um robô
-  adivinhando a senha do painel. Sozinho, é tentativa: ninguém entrou.
+  O mesmo IP mandou muitas senhas ao login do site (/wp-login.php, /xmlrpc.php,
+  /login, /api/auth/login, /oauth/token) em poucos minutos, sem entrar. É um
+  robô adivinhando senha. Sozinho, é tentativa: ninguém entrou.
 level: medium
 stage: acesso_inicial
 tags: [attack.credential_access, attack.t1110.001]
 detection:
   falha:
-    # 3xx costuma ser a senha certa (ou o login mandando de volta): fica de fora
+    # 3xx costuma ser a senha certa (ou o login mandando de volta): fica de fora.
+    # 2xx so conta onde e a pagina do formulario de novo; na API e a senha certa
     - event_type: web.login_attempt
       http.status|lt: 300
+      login.kind: [wordpress, form]
     - event_type: web.login_attempt
       http.status|gte: 400
 correlation:

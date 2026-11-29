@@ -444,7 +444,30 @@ export const isSensitivePath = (p) => WEB_SCAN_RE.test(p ?? '');
 // segredo servido de verdade (200 com corpo). Fica em media: SPA devolve 200 para tudo
 const SECRET_FILE_RE = /\/(?:\.env(?:\.[\w-]+)?|\.git\/(?:config|HEAD))$/i;
 // login do site. So POST num endpoint que EXISTE: 404 e sonda de robo (varredura)
-const LOGIN_ROUTE_RE = /^\/(?:[\w.-]+\/)*(?:wp-login\.php|xmlrpc\.php|(?:login|signin|sign-in|log-in|logon|entrar)(?:\.(?:php|aspx?|jsp|html?))?)\/?$/i;
+const LOGIN_ROUTE_RE = /^\/(?:[\w.-]+\/)*(?:wp-login\.php|xmlrpc\.php|(?:login|signin|sign-in|sign_in|log-in|logon|entrar)(?:\.(?:php|aspx?|jsp|html?))?)\/?$/i;
+// login de app e API com nome generico (/auth, /session, /token): so na raiz ou
+// sob prefixo de API ou de autenticacao. /api/upload/session e outra coisa
+const APP_LOGIN_RE = /^\/(?:(?:api|v\d+|auth|oauth2?|connect|users?|accounts?)\/){0,3}(?:auth|authenticate|sessions?|token)\/?$/i;
+// login que responde JSON: 2xx e a senha certa, nao a pagina do formulario de novo
+const API_LOGIN_RE = /^\/(?:[\w.-]+\/)*(?:api|v\d+|oauth2?|connect)\/|\/token\/?$/i;
+// WordPress devolve 200 a senha errada (wp-login.php de novo, xmlrpc com erro)
+const WP_LOGIN_RE = /\/(?:wp-login|xmlrpc)\.php$/i;
+// renovar o token e o app trabalhando sozinho, nao alguem digitando senha
+const REFRESH_GRANT_RE = /[?&]grant_type=refresh_token(?:&|$)/i;
+
+/** Rota de login (POST) e o jeito dela responder: wordpress, form (2xx pode ser a senha errada) ou api. */
+function loginOf(decoded) {
+  const route = routeOf(decoded);
+  if (!LOGIN_ROUTE_RE.test(route) && !APP_LOGIN_RE.test(route)) return null;
+  if (REFRESH_GRANT_RE.test(decoded)) return null;
+  return { kind: WP_LOGIN_RE.test(route) ? 'wordpress' : API_LOGIN_RE.test(route) ? 'api' : 'form', route };
+}
+
+/**
+ * Login do site que deu certo: redirecionou (3xx) ou, fora do WordPress,
+ * respondeu 2xx. O 2xx so prova algo dentro da regra que viu as falhas antes.
+ */
+export const webLoginOk = (ev) => ev.event_type === 'web.login_attempt' && ev.http.status >= 200 && ev.http.status < 400 && (ev.http.status >= 300 || ev.login?.kind !== 'wordpress');
 // Jetpack e o app do WordPress falam com o xmlrpc o dia todo: nao e tentativa de senha
 const WP_CLIENT_UA = /Jetpack|WordPress\/|WordPress\.com|wp-(?:android|iphone)/i;
 const ADMIN_PANEL_RE = /^\/(?:[\w.-]+\/)?wp-admin\/(?:index\.php)?$/i;
@@ -753,6 +776,8 @@ function normalizeWeb(ev, m) {
   ev.attack = attacks;
   // sonda de saude (kube-probe em /actuator/health) nao e varredura
   const sensitive = WEB_SCAN_RE.test(decoded) && !(ua && HEALTH_UA.test(ua));
+  // Jetpack e o app do WordPress falando com o xmlrpc nao estao tentando senha
+  const login = method === 'POST' && code !== 404 && code < 500 && !(ua && WP_CLIENT_UA.test(ua)) ? loginOf(decoded) : null;
 
   if (shellCmd) {
     // so 2xx e resposta do script; 3xx (http→https, login) e 4xx nao provam nada
@@ -776,9 +801,10 @@ function normalizeWeb(ev, m) {
   else if (code >= 200 && code < 300 && isExfilRoute(decoded, sensitive)) {
     applyType(ev, 'web.exfil', ev.http.bytes >= MB ? 'err' : 'warning');
   } else if (method === 'POST' && code < 400 && PLUGIN_UPLOAD_RE.test(decoded)) applyType(ev, 'web.plugin_upload', 'warning');
-  else if (method === 'POST' && code !== 404 && code < 500 && LOGIN_ROUTE_RE.test(routeOf(decoded)) && !(ua && WP_CLIENT_UA.test(ua))) {
-    // 3xx costuma ser a senha certa (ou o login mandando de volta): so o resto e falha
-    applyType(ev, 'web.login_attempt', code >= 300 && code < 400 ? 'info' : 'warning');
+  else if (login) {
+    ev.login = login;
+    // 3xx costuma ser a senha certa (ou o login mandando de volta); na API, o 2xx
+    applyType(ev, 'web.login_attempt', (code >= 300 && code < 400) || (code < 300 && login.kind === 'api') ? 'info' : 'warning');
   } else if (method === 'POST' && code >= 200 && code < 300 && PLUGIN_POST_RE.test(routeOf(decoded))) applyType(ev, 'web.plugin_post', 'info');
   else if (method === 'GET' && code === 200 && ADMIN_PANEL_RE.test(routeOf(decoded))) applyType(ev, 'web.admin_panel', 'info');
   else if (sensitive || cls === 'scanner') {

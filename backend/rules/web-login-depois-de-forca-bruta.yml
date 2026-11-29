@@ -16,8 +16,10 @@ stage: acesso_inicial
 tags: [attack.credential_access, attack.t1110.001, attack.initial_access, attack.t1078]
 detection:
   falhas:
+    # o 2xx da API e a senha certa (ver web-login-app-depois-de-forca-bruta)
     - event_type: web.login_attempt
       http.status|lt: 300
+      login.kind: [wordpress, form]
     - event_type: web.login_attempt
       http.status|gte: 400
   acesso:

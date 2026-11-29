@@ -102,9 +102,12 @@ export function buildRuleReport(ctx) {
   const iocs = lead?.entities.iocs ?? [];
   // o mesmo web shell usado por quem NAO e o IP que o instalou
   const reuse = viaWeb ? shellAls.filter((al) => !al.evidence.some((id) => ev(id)?.src_ip === entryEv.src_ip)) : [];
-  const exfilAls = byRule('web-exfiltracao');
+  // pacote baixado do site, ou MB tirados da API pela conta invadida
+  const exfilAls = [...byRule('web-exfiltracao'), ...byRule('web-coleta-depois-do-login')];
   // entrada pelo painel do site: senha adivinhada e login aceito (prova de acesso)
-  const panelAl = byRule('web-login-depois-de-forca-bruta').find((al) => !al.suppressed && al.access_proof === 'sempre') ?? null;
+  const panelAl = [...byRule('web-login-depois-de-forca-bruta'), ...byRule('web-login-app-depois-de-forca-bruta')].find((al) => !al.suppressed && al.access_proof === 'sempre') ?? null;
+  // login do app ou da API: nao e o painel do WordPress
+  const appLogin = panelAl?.rule_id === 'web-login-app-depois-de-forca-bruta';
   const panelEntry = !entry && panelAl ? panelAl.evidence.at(-1) : null;
   const kindOf = (id) => ev(id).cmd_type ?? ev(id).type;
   const cronIds = ids.filter((id) => ev(id).via === 'cron');
@@ -182,7 +185,7 @@ export function buildRuleReport(ctx) {
       if (shellCmds) parts.push(`É um web shell: ${n(shellCmds)} comando(s) rodaram no servidor pelo navegador${webUser ? `, como ${webUser}, o usuário do site` : ''} (${cite(shellAls.map((al) => al.evidence[0]))}).`);
     } else if (panelEntry) {
       const pe = ev(panelEntry);
-      parts.push(`O IP ${pe.src_ip} errou a senha do painel do site várias vezes e, em ${when(pe.ts)}, o login deu certo: ${pe.http.method} ${code(routeOf(pe.http.path), 60)} → ${pe.http.status} (${cite(panelAl.evidence[0], panelEntry)}) [fonte:casos].`);
+      parts.push(`O IP ${pe.src_ip} errou a senha ${appLogin ? 'no login do site' : 'do painel do site'} várias vezes e, em ${when(pe.ts)}, o login deu certo: ${pe.http.method} ${code(routeOf(pe.http.path), 60)} → ${pe.http.status} (${cite(panelAl.evidence[0], panelEntry)}) [fonte:casos].`);
     } else {
       parts.push(`A Guarda abriu o caso ${lead.id} — ${lead.title} — unindo ${lead.alerts.length} alertas (${cite(lead.evidence.slice(0, 2))}) [fonte:casos]. Os logs enviados não mostram por onde o invasor entrou.`);
     }
@@ -411,7 +414,7 @@ export function buildRuleReport(ctx) {
   } else if (lead && panelEntry) {
     const steps = caseAlerts.filter((al) => RANK[al.severity] >= 3 && al !== panelAl);
     const stepText = uniq(steps.map((al) => `${lowerFirst(al.title)} (${cite(al.evidence.at(-1))})`));
-    lines['Causa raiz'] = `Causa raiz candidata, pela cadeia dos alertas: **senha do painel do site adivinhada por força bruta**, sem limite de tentativas no login${stepText.length ? `, seguida de ${stepText.join(', ')}` : ''}. Mecanismo: tentativas repetidas → login aceito no painel${byRule('web-plugin-enviado').length ? ' → plugin enviado pelo painel' : ''}${byRule('web-shell-plugin').length || byRule('web-shell-post').length ? ' → POST direto no script do plugin' : ''} (${cite(panelAl.evidence[0], panelEntry)}) [fonte:casos]. Não demonstrado no contexto: como a senha foi obtida e o conteúdo do que foi enviado ao site — isso exige perícia no servidor.`;
+    lines['Causa raiz'] = `Causa raiz candidata, pela cadeia dos alertas: **senha ${appLogin ? 'de uma conta do site' : 'do painel do site'} adivinhada por força bruta**, sem limite de tentativas no login${stepText.length ? `, seguida de ${stepText.join(', ')}` : ''}. Mecanismo: tentativas repetidas → login aceito ${appLogin ? 'no mesmo endpoint' : 'no painel'}${byRule('web-plugin-enviado').length ? ' → plugin enviado pelo painel' : ''}${byRule('web-shell-plugin').length || byRule('web-shell-post').length ? ' → POST direto no script do plugin' : ''} (${cite(panelAl.evidence[0], panelEntry)}) [fonte:casos]. Não demonstrado no contexto: como a senha foi obtida e o conteúdo do que foi enviado ao site — isso exige perícia no servidor.`;
   } else if (lead) {
     const steps = caseAlerts.filter((al) => RANK[al.severity] >= 3);
     lines['Causa raiz'] = `Causa raiz não demonstrada: o caso ${lead.id} reúne ${uniq(steps.map((al) => `${al.title.toLowerCase()} (${cite(al.evidence.at(-1))})`)).join(', ') || 'alertas da Guarda'}, mas a porta de entrada — o login ou a requisição que deu o primeiro acesso — não está nos logs enviados [fonte:casos] [fonte:lacunas]. Teste: incluir no lote o auth.log e o access log do mesmo período.`;
@@ -454,7 +457,7 @@ export function buildRuleReport(ctx) {
       out.push(`- Credenciais expostas: o invasor leu ${code(file, 60)} (${cite(id)}); trate as senhas e chaves desse arquivo como vazadas.`);
     }
     for (const al of exfilAls) out.push(`- Dados levados: ${al.reason} (${cite(al.evidence.at(-1))}).`);
-    out.push(exfilAls.length ? '- Não demonstrado no contexto: o conteúdo exato do que foi baixado; a pasta de origem do pacote diz quais dados saíram.' : '- Não demonstrado no contexto: acesso a dados de clientes, exfiltração ou indisponibilidade do site.');
+    out.push(exfilAls.length ? '- Não demonstrado no contexto: o conteúdo exato do que foi baixado; a pasta (ou a rota da API) de origem diz quais dados saíram.' : '- Não demonstrado no contexto: acesso a dados de clientes, exfiltração ou indisponibilidade do site.');
     lines['Ativos impactados'] = uniq(out).join('\n');
   }
 
