@@ -340,7 +340,7 @@ function Inside() {
                 {'\n'}sudo tar czf /root/evidencias-$(date +%F-%H%M).tgz /var/log
                 {'\n'}sudo ufw insert 1 deny from 203.0.113.47 || sudo ufw deny from 203.0.113.47
                 {'\n'}sudo usermod -L -e 1 sysupd
-                {'\n'}sudo loginctl terminate-user sysupd
+                {'\n'}sudo vipw <span className="c"># apague a linha de sysupd (UID 0: nada de loginctl)</span>
               </pre>
             </div>
           </article>

@@ -59,6 +59,9 @@ export function containmentSteps(c, alerts, events, ov = null) {
   // IP ligado ao caso so pela conta ou por sessao de atribuicao ambigua (o admin que
   // entrou depois do invasor, na mesma conta): o backend o separa do caso
   const ambiguous = (c.entities.ambiguous_ips ?? []).filter((ip) => isIp(ip) && !PRIVATE.test(ip) && !candidates.includes(ip));
+  // entre os que vao ser bloqueados, quem carrega fatia grande do trafego pode ser
+  // um de varios proxies (atras de 3 proxies, cada um tem ~33%): avisa no passo
+  const heavy = candidates.filter((ip) => !shared.includes(ip) && toBlock(ip) && shareOf(ip) >= 0.15);
   const confirmFirst = [...candidates.filter((ip) => !shared.includes(ip) && !toBlock(ip)), ...ambiguous];
   // caso com prova (critico, ou com o IP de acesso comprovado) fala em invasor; sem
   // prova, o login pode ter sido do proprio dono da conta: confirmar antes de bloquear
@@ -70,7 +73,13 @@ export function containmentSteps(c, alerts, events, ov = null) {
     steps.push({
       title: proven ? (ips.length > 1 ? 'Bloquear os IPs do invasor' : 'Bloquear o IP do invasor') : ips.length > 1 ? 'Bloquear os IPs suspeitos, depois de confirmar' : 'Bloquear o IP suspeito, depois de confirmar',
       cmds: ips.map((ip) => `sudo ufw insert 1 deny from ${ip} || sudo ufw deny from ${ip}`),
-      note: proven ? firewallNote : `Sem prova de invasão: confirme com o dono da conta que o acesso não foi dele (um IP de casa ou do escritório também erra senha). ${firewallNote}`,
+      note: [
+        proven ? '' : 'Sem prova de invasão: confirme com o dono da conta que o acesso não foi dele (um IP de casa ou do escritório também erra senha).',
+        heavy.length ? `${heavy.map((ip) => `${ip} responde por ${Math.round(shareOf(ip) * 100)}% das requisições do site`).join('; ')}: se for o seu proxy, balanceador ou CDN, não bloqueie aqui (derruba o site); bloqueie o IP real, do cabeçalho X-Forwarded-For, no proxy.` : '',
+        firewallNote,
+      ]
+        .filter(Boolean)
+        .join(' '),
     });
   if (confirmFirst.length)
     steps.push({
@@ -122,6 +131,7 @@ export function containmentSteps(c, alerts, events, ov = null) {
   }
 
   const created = new Set(evidence.filter((e) => e.type === 'privesc.uid0_account' || e.type === 'persistence.account').map((e) => e.target_user).filter(Boolean));
+  const uid0 = new Set(evidence.filter((e) => e.type === 'privesc.uid0_account' || e.type === 'privesc.uid0_session').map((e) => e.target_user ?? e.user).filter(Boolean));
   for (const u of c.entities.users.filter((x) => !SERVICE.test(x))) {
     if (!LINUX_USER.test(u)) continue;
     // o root nunca: travado, o servidor fica sem acesso de emergencia e o cron do
@@ -131,6 +141,17 @@ export function containmentSteps(c, alerts, events, ov = null) {
         title: 'Proteger o root (sem travar a conta)',
         cmds: ['sudo passwd root', "sudo sed -i 's/^#\\?PermitRootLogin.*/PermitRootLogin no/' /etc/ssh/sshd_config && sudo sshd -t && sudo systemctl reload ssh"],
         note: 'Não trave o root: o servidor ficaria sem acesso de emergência e o cron do root pararia. Troque a senha e feche o login direto de root pelo SSH (entre com o seu usuário e use sudo).',
+      });
+      continue;
+    }
+    // conta com UID 0 e o proprio root para o sistema: "loginctl terminate-user"
+    // (e pkill -u) resolvem pelo UID e derrubariam todas as sessoes de root,
+    // inclusive a de quem esta consertando. Trava pelo nome e apaga a linha dela
+    if (uid0.has(u)) {
+      steps.push({
+        title: `Desativar a conta ${u} (UID 0, um root disfarçado)`,
+        cmds: [`sudo usermod -L -e 1 ${u}`, 'sudo vipw', 'sudo vipw -s'],
+        note: `Não use loginctl nem pkill com ${u}: com UID 0, o sistema a confunde com o root e derruba as suas próprias sessões. Trave pelo nome e, no vipw e no vipw -s, apague só a linha que começa com "${u}:".`,
       });
       continue;
     }
