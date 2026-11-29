@@ -112,13 +112,14 @@
 .hm-shield {
   stroke: var(--brand);
   stroke-width: 4.5;
-  animation: ld-draw 1.3s var(--ease) 0.15s forwards;
+  /* o escudo inteiro em menos de 1 s: desenhando por mais tempo, parecia um "F" quebrado */
+  animation: ld-draw 0.7s var(--ease) 0.05s forwards;
 }
 .hm-eye {
   stroke: var(--text);
   stroke-width: 3;
   opacity: 0.92;
-  animation: ld-draw 1s var(--ease) 0.7s forwards;
+  animation: ld-draw 0.55s var(--ease) 0.35s forwards;
 }
 .hm-pupil {
   fill: var(--brand);
@@ -126,8 +127,8 @@
   transform-origin: center;
   transform: scale(0);
   animation:
-    ld-pop 0.5s var(--ease) 1.2s forwards,
-    ld-breathe 3.6s ease-in-out 1.8s infinite;
+    ld-pop 0.35s var(--ease) 0.7s forwards,
+    ld-breathe 3.6s ease-in-out 1.2s infinite;
 }
 .hm-wire {
   stroke: var(--brand);
@@ -140,7 +141,7 @@
 .hm-packet {
   fill: var(--bg);
   opacity: 0;
-  animation: ld-packet 2.6s ease-in-out 1.8s infinite;
+  animation: ld-packet 2.6s ease-in-out 1.2s infinite;
 }
 @keyframes ld-draw {
   to {

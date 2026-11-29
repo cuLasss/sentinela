@@ -179,8 +179,9 @@ export default function App() {
   const [toast, setToast] = useState(null);
   const [title, setTitle] = useState(null);
   const [mustEnter, setMustEnter] = useState(false);
-  // de onde a analise aberta veio (o teste, o laboratorio): vira o "Voltar" do topo
-  const [back, setBack] = useState(null);
+  // de onde cada pagina foi aberta (a analise pelo teste ou pelo laboratorio, o
+  // laboratorio pelo inicio...): vira o "Voltar" do topo daquela pagina
+  const backs = useRef(new Map());
   const routeRef = useRef(route);
   routeRef.current = route;
   // a altura de cada pagina quando a pessoa saiu dela: voltar (pelo botao do site ou
@@ -281,7 +282,8 @@ export default function App() {
         }
       }
     }
-    if (next.view === 'analise') setBack(from ? { id: next.id, ...from } : null);
+    if (from) backs.current.set(routeKey(next), from);
+    else backs.current.delete(routeKey(next));
     setRoute(next);
     if (restore) pendingY.current = scrolls.current.get(routeKey(next)) ?? 0;
     else {
@@ -304,17 +306,19 @@ export default function App() {
   const landing = route.view === 'sobre' || (route.view === 'inicio' && config?.public_demo === true);
   const tool = route.view === 'ferramenta' || (route.view === 'inicio' && config && !config.public_demo);
   const overHero = useOverHero(landing);
-  const toLab = () => go({ view: 'lab' });
+  // o laboratorio aberto de qualquer pagina ganha o "Voltar" para ela
+  const BACK_LABEL = { inicio: landing ? 'Voltar ao início' : 'Voltar', sobre: 'Voltar ao início', analise: 'Voltar à análise', resultado: 'Voltar ao resultado' };
+  const toLab = () => go({ view: 'lab' }, { from: { view: route.view, id: route.id, token: route.token, label: BACK_LABEL[route.view] ?? 'Voltar' } });
   const toTool = () => go({ view: 'ferramenta' });
   const toHome = () => go({ view: 'inicio' });
-  // a analise aberta pelo teste ou pelo laboratorio tem "Voltar": mesma pagina, mesma
-  // altura, com o que estava la (o teste e a rodada do laboratorio ficam guardados)
-  const backHere = route.view === 'analise' && back?.id === route.id ? back : null;
+  // "Voltar" para a origem: mesma pagina, mesma altura, com o que estava la (o teste
+  // e a rodada do laboratorio ficam guardados)
+  const backHere = backs.current.get(routeKey(route)) ?? null;
   const goBack = () => {
     // a entrada anterior da historia e a origem: volta por ela (o voltar do navegador
     // depois continua coerente); senao, navega para a origem na altura guardada
     if (window.history.state?.sentinelaVoltar) window.history.back();
-    else go({ view: backHere.view }, { restore: true });
+    else go({ view: backHere.view, id: backHere.id, token: backHere.token }, { restore: true });
   };
 
   let page;
@@ -359,7 +363,7 @@ export default function App() {
             )
           )}
           <span className="spacer" />
-          {landing && (
+          {(landing || route.view === 'lab') && (
             <button type="button" className="btn btn-ghost" onClick={toTool} aria-label="Analisar arquivos de log">
               <Icon name="upload" /> <span className="hide-sm">Analisar arquivos</span>
             </button>

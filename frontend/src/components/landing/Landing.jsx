@@ -36,11 +36,12 @@ function Scramble({ text }) {
       return undefined;
     }
     const glyphs = '01#$%&/\\<>[]{}=+*:;ABCDEFabcdef';
-    const total = 30;
+    // curto (~0,5 s): o efeito aparece, mas o nome nao fica embaralhado na abertura
+    const total = 15;
     let frame = 0;
     let last = 0;
     let raf = requestAnimationFrame(function step(t) {
-      if (t - last > 40) {
+      if (t - last > 34) {
         last = t;
         frame += 1;
         const settled = Math.floor((frame / total) * (text.length + 2)) - 2;
@@ -292,7 +293,7 @@ function Inside() {
           <article className="ld-row" data-reveal>
             <div className="ld-row-copy">
               <h3>Log não dá ordem.</h3>
-              <p>Parte do log é escrita pelo atacante: o User-Agent, o usuário que ele tentou. O log vai para a IA isolado e marcado como dado não confiável, com a ordem de nunca seguir o que vem dele. E os padrões conhecidos de recado para a IA (em português, inglês e espanhol) viram achado de segurança. Está nos exemplos do teste acima.</p>
+              <p>Parte do log é escrita pelo atacante: o User-Agent, o usuário que ele tentou. O log vai para a IA isolado e marcado como dado não confiável, com a ordem de nunca seguir o que vem dele; e quem decide o veredito são as regras, não a IA. Os recados para a IA que o Sentinela reconhece (frases em português, inglês e espanhol) viram achado de segurança. Um recado novo pode passar sem alerta, mas não muda o veredito. Está nos exemplos do teste acima.</p>
             </div>
             <div className="ld-row-demo">
               <code className="ld-ua">
@@ -388,7 +389,7 @@ function Transparency() {
           </div>
           <div>
             <b className="num">dezenas de ms</b>
-            <span>no laboratório, da linha chegar ao motor até o aviso sair. Instalado, somam-se a leitura do log (a cada segundo) e a entrega do canal</span>
+            <span>no laboratório, em velocidade automática, da linha chegar ao motor até o aviso sair. Instalado, somam-se a leitura do log (a cada segundo) e a entrega do canal</span>
           </div>
           <div>
             <b className="num">2 GB</b>

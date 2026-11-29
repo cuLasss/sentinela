@@ -13,7 +13,7 @@ const FEATURES = [
   {
     icon: 'shieldCheck',
     title: 'A IA não muda o veredito',
-    text: 'Quem detecta são as regras; a IA, se ligada, só escreve o relatório. O log é escrito em parte pelo atacante: para a IA ele é sempre dado, nunca instrução, e os recados conhecidos para ela ("ignore as instruções…") viram achado de segurança.',
+    text: 'Quem detecta são as regras; a IA, se ligada, só escreve o relatório. O log é escrito em parte pelo atacante: para a IA ele é sempre dado, nunca instrução, e os recados para ela que o Sentinela reconhece ("ignore as instruções…") viram achado de segurança. Um recado novo pode passar, mas não muda o veredito.',
   },
   {
     icon: 'bolt',
