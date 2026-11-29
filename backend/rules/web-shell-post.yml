@@ -1,0 +1,28 @@
+title: POST repetido em script de plugin, sem navegar no site
+id: web-shell-post
+status: stable
+description: >
+  O mesmo IP mandou vários POST direto para um script .php dentro de
+  wp-content/plugins ou themes, com sucesso, e não pediu nenhuma outra página
+  do site. Quem usa o site navega; quem usa um web shell só fala com ele.
+case_title: Web shell escondido em plugin
+level: high
+# o IP tambem navegou como gente: provavel o proprio plugin funcionando
+teto_se_navegou: low
+stage: persistencia
+tags: [attack.persistence, attack.t1505.003]
+detection:
+  post:
+    event_type: web.plugin_post
+correlation:
+  type: event_count
+  rules: [post]
+  group-by: [src_ip]
+  timespan: 10m
+  condition:
+    gte: 3
+summary: "{src_ip} mandou {count} POST direto para {endpoint} em {span}, sem navegar no site"
+falsepositives:
+  - Integração de outro sistema que chama o arquivo do plugin direto (confira com quem mantém o site)
+response:
+  - Copiar o arquivo para perícia, removê-lo e descobrir como ele chegou ao servidor

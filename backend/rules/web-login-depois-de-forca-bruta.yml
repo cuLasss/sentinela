@@ -1,0 +1,40 @@
+title: Login no painel do site depois de força bruta
+id: web-login-depois-de-forca-bruta
+status: stable
+description: >
+  O mesmo IP errou a senha do site várias vezes e, logo depois, o login deu
+  certo: o POST no formulário redirecionou (302) ou o painel (/wp-admin/) abriu
+  com 200. É a senha do painel adivinhada. Em ritmo de gente e sem nada depois,
+  é suspeita, não prova.
+case_title: Invasão do painel do site por força bruta
+# o login que deu certo depois da rajada prova o acesso ao painel
+prova_acesso: sempre
+level: high
+# sem sinal de robo (ritmo de maquina ou 20+ tentativas) e sem nada depois: media
+teto_sem_sinal_de_robo: medium
+stage: acesso_inicial
+tags: [attack.credential_access, attack.t1110.001, attack.initial_access, attack.t1078]
+detection:
+  falhas:
+    - event_type: web.login_attempt
+      http.status|lt: 300
+    - event_type: web.login_attempt
+      http.status|gte: 400
+  acesso:
+    - event_type: web.login_attempt
+      http.status|gte: 300
+      http.status|lt: 400
+    - event_type: web.admin_panel
+correlation:
+  type: temporal_ordered
+  rules: [falhas, acesso]
+  group-by: [src_ip]
+  timespan: 15m
+  min-count:
+    falhas: 10
+summary: "{a_count} senhas erradas no login do site vindas de {src_ip} e, {gap} depois da última, o login deu certo ({endpoint} → {status})"
+falsepositives:
+  - O dono do site errando a senha muitas vezes antes de acertar (confira o IP)
+response:
+  - Trocar a senha de todas as contas de administrador do site e encerrar as sessões abertas
+  - Exigir segundo fator no painel e limitar as tentativas de login por IP

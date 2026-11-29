@@ -54,6 +54,9 @@ export const EVENT_TYPES = {
   'defense.log_tamper': { family: 'evasao', stage: 'evasao', mitre: ['T1070.002'], label: 'Log do sistema adulterado' },
   'defense.firewall_off': { family: 'evasao', stage: 'evasao', mitre: ['T1562.004'], label: 'Firewall desativado' },
   'account.password_change': { family: 'persistencia', stage: null, mitre: ['T1098'], label: 'Senha de conta alterada' },
+  'account.root_password': { family: 'persistencia', stage: 'persistencia', mitre: ['T1098'], label: 'Senha do root alterada' },
+  'defense.sshd_weakened': { family: 'persistencia', stage: 'persistencia', mitre: ['T1556', 'T1098'], label: 'SSH enfraquecido (login de root ou por senha liberado)' },
+  'defense.log_forgery': { family: 'evasao', stage: 'evasao', mitre: ['T1036', 'T1565.001'], label: 'Linha forjada no journald' },
   'net.firewall.block': { family: 'rede', stage: 'reconhecimento', mitre: ['T1046'], label: 'Conexão bloqueada pelo firewall' },
   'system.cron': { family: 'sistema', stage: null, mitre: [], label: 'Tarefa agendada executada' },
   'system.service': { family: 'sistema', stage: null, mitre: [], label: 'Evento de serviço' },
@@ -63,6 +66,11 @@ export const EVENT_TYPES = {
   'web.attack': { family: 'web', stage: 'acesso_inicial', mitre: ['T1190'], label: 'Tentativa de exploração web' },
   'web.webshell': { family: 'web', stage: 'persistencia', mitre: ['T1505.003'], label: 'Acesso a possível web shell' },
   'web.exfil': { family: 'web', stage: 'exfiltracao', mitre: ['T1041'], label: 'Arquivo compactado baixado do site' },
+  // familia "web": volume de site, nao entra na conta de eventos de seguranca
+  'web.login_attempt': { family: 'web', stage: null, mitre: ['T1110'], label: 'Tentativa de login no site' },
+  'web.admin_panel': { family: 'web', stage: null, mitre: [], label: 'Painel administrativo do site aberto' },
+  'web.plugin_upload': { family: 'web', stage: 'persistencia', mitre: ['T1505.003'], label: 'Plugin ou tema enviado pelo painel do site' },
+  'web.plugin_post': { family: 'web', stage: null, mitre: [], label: 'POST direto num script de plugin ou tema' },
   'web.server_error': { family: 'operacional', stage: null, mitre: [], label: 'Erro 5xx no servidor web' },
   'llm.prompt_injection': { family: 'ia', stage: 'evasao', mitre: ['AML.T0051'], label: 'Tentativa de prompt injection no log' },
 };
@@ -152,6 +160,11 @@ const CMD_RULES = [
   // /var/log/app.log) e manutencao; journald so com corte para segundos/poucos KB
   { type: 'defense.log_tamper', re: /(?:\bsed\s+-i\b|\btruncate\b|\bshred\b|\brm\s+-\w+|>\s*)[^\n]*\/var\/log\/(?:auth\.log|secure|syslog|messages|wtmp|btmp|lastlog|faillog|kern\.log|audit\/|journal\/)|\bhistory\s+-c\b|\bunset\s+HISTFILE\b|\bHISTSIZE=0\b|\bjournalctl\b[^\n]*--vacuum-(?:time=\d+s\b|size=\d+[kb]?\b|files=1\b)/i, level: 'err' },
   { type: 'defense.firewall_off', re: /\bufw\s+disable\b|\biptables\s+-F\b|\bsystemctl\s+(?:stop|disable)\s+(?:ufw|firewalld|fail2ban|auditd)\b/i, level: 'err' },
+  // ESCREVER "PermitRootLogin yes" / "PasswordAuthentication yes" no sshd_config:
+  // abre a porta para entrar como root ou por senha. Ler (grep) nao conta
+  { type: 'defense.sshd_weakened', re: /^(?=[^\n]*\b(?:PermitRootLogin|PasswordAuthentication|PermitEmptyPasswords)\s+yes\b)(?=[^\n]*sshd_config)(?=[^\n]*(?:\bsed\b[^\n]*\s-i|\btee\b|>|\bperl\b[^\n]*\s-\w*i))/i, level: 'err' },
+  // trocar a senha do root (o admin faz isso raramente; o invasor, para voltar)
+  { type: 'account.root_password', re: /\bpasswd\s+(?:-\w+\s+)*root\s*$|\broot:\S*\s*\|\s*(?:sudo\s+)?chpasswd\b|\busermod\b[^\n]*\s-p\s+\S+\s+root\s*$/i, level: 'warning' },
   // ESCREVER numa authorized_keys (porta dos fundos por chave); chmod/cat e higiene
   { type: 'persistence.ssh_key', re: /(?:>>?|\btee\b|\bcp\b|\bmv\b|\binstall\b|\bsed\s+-i\b|\bcurl\b|\bwget\b)[^\n]*authorized_keys/i, level: 'err' },
   // INSTALAR um agendamento ("... | crontab -", gravar em /etc/cron.d): vem antes
@@ -222,7 +235,7 @@ const OTHER_PROGRAMS = [
   { prog: /^(useradd|adduser)$/, re: /new user: name=([^,\s]+),\s*UID=(\d+)/, map: (m) => ({ type: Number(m[2]) === 0 ? 'privesc.uid0_account' : 'persistence.account', user: m[1], target_user: m[1], uid: Number(m[2]), level: Number(m[2]) === 0 ? 'err' : 'warning' }) },
   // "adm" so da leitura de log (ferramentas de monitoramento entram nele): nao e admin
   { prog: /^(usermod|gpasswd)$/, re: /add '([^']+)' to (?:shadow )?group '(sudo|wheel|root|admin)'/, map: (m) => ({ type: 'privesc.sudo_group', user: m[1], target_user: m[1], level: 'err' }) },
-  { prog: /^(passwd|chpasswd|chage)$/, re: /password changed for (\S+)/, map: (m) => ({ type: 'account.password_change', user: m[1], level: 'warning' }) },
+  { prog: /^(passwd|chpasswd|chage)$/, re: /password changed for (\S+)/, map: (m) => (m[1] === 'root' ? { type: 'account.root_password', user: m[1], level: 'warning' } : { type: 'account.password_change', user: m[1], level: 'warning' }) },
   { prog: /^systemd-logind$/, re: /New session (\S+) of user (\S+?)\.?$/, map: (m) => ({ type: 'auth.session.opened', user: m[2], session: m[1], level: 'info' }) },
   { prog: /^systemd-logind$/, re: /Removed session (\S+?)\.?$/, map: (m) => ({ type: 'auth.session.closed', session: m[1], level: 'info' }) },
   { prog: /^kernel$/, re: /\[UFW BLOCK\].*?SRC=(\S+).*?DPT=(\d+)/, map: (m) => ({ type: 'net.firewall.block', src_ip: m[1], dst_port: +m[2], level: 'info' }) },
@@ -249,7 +262,9 @@ const NO_ATTACKS = Object.freeze([]);
 // (webshellCommand): o nome do parametro nao basta, o valor precisa ser comando
 const WEB_ATTACKS = [
   ['cmd_injection', /(?:;|\||`|\$\(|%3b|%7c)\s*(?:(?:id|whoami|uname)(?=$|[\s;&)'"+]|%20|%26|%3b)|(?:wget|curl|cat|sh|bash|nc|ping)(?:\s|\+|%20)+\S)/i],
-  ['traversal', /\.\.\/|\.\.\\|%2e%2e(?:%2f|\/|%5c)|\/etc\/passwd|\/proc\/self\/environ|win\.ini/i],
+  // arquivo do sistema so conta no comeco do caminho ou de um valor (=, /, :):
+  // "?q=como usar cat /etc/passwd no linux" e busca de gente, nao leitura
+  ['traversal', /\.\.\/|\.\.\\|%2e%2e(?:%2f|\/|%5c)|(?:^|[=/:?&])(?:\/etc\/passwd|\/proc\/self\/environ)|(?:^|[=/:\\])win\.ini/i],
   ['sqli', /union(?:\s|\+|%20|\/\*\*\/)+(?:all(?:\s|\+|%20)+)?select|'\s*or\s*'?1'?\s*=\s*'?1|\bor\s+1\s*=\s*1\b|sleep\(\s*\d+\s*\)|benchmark\(|information_schema|extractvalue\(/i],
   ['xss', /<script|%3cscript|\bon(?:error|load|mouseover|focus)\s*=|javascript:\s*(?:alert|prompt|confirm|eval|document\.|window\.|fetch)\b|<svg[^>]{0,256}\bon\w+\s*=|<img[^>]{1,256}\bon\w+\s*=/i],
   // inclusao remota: so em parametro de "incluir arquivo" — ou com wrapper do PHP
@@ -315,6 +330,21 @@ const WEB_SCAN_RE = /\/(?:\.env\b|\.git\/|\.svn\/|\.aws\/|\.ssh\/|\.DS_Store|wp-
 const HEALTH_UA = /kube-probe|ELB-HealthChecker|GoogleHC|Prometheus|Datadog|UptimeRobot|Pingdom|StatusCake|Zabbix|Nagios|Blackbox|Consul Health|HealthCheck/i;
 /** Caminho que so um robo de ataque procura (/.env, /.git, /wp-login.php...). */
 export const isSensitivePath = (p) => WEB_SCAN_RE.test(p ?? '');
+// segredo servido de verdade (200 com corpo). Fica em media: SPA devolve 200 para tudo
+const SECRET_FILE_RE = /\/(?:\.env(?:\.[\w-]+)?|\.git\/(?:config|HEAD))$/i;
+// login do site. So POST num endpoint que EXISTE: 404 e sonda de robo (varredura)
+const LOGIN_ROUTE_RE = /^\/(?:[\w.-]+\/)*(?:wp-login\.php|xmlrpc\.php|(?:login|signin|sign-in|log-in|logon|entrar)(?:\.(?:php|aspx?|jsp|html?))?)\/?$/i;
+// Jetpack e o app do WordPress falam com o xmlrpc o dia todo: nao e tentativa de senha
+const WP_CLIENT_UA = /Jetpack|WordPress\/|WordPress\.com|wp-(?:android|iphone)/i;
+const ADMIN_PANEL_RE = /^\/(?:[\w.-]+\/)?wp-admin\/(?:index\.php)?$/i;
+// envio de plugin ou tema pelo painel: o caminho classico de web shell no WordPress
+const PLUGIN_UPLOAD_RE = /\/wp-admin\/(?:update\.php\?(?:[^#]*&)?action=upload-(?:plugin|theme)\b|(?:plugin|theme)-install\.php\?(?:[^#]*&)?(?:tab=upload\b|upload\b))/i;
+// POST direto num .php de plugin ou tema (o WordPress de verdade passa por admin-ajax)
+const PLUGIN_POST_RE = /^\/(?:[\w.-]+\/)?wp-content\/(?:plugins|themes)\/[^?#]+\.php$/i;
+const routeOf = (p) => {
+  const q = p.indexOf('?');
+  return q === -1 ? p : p.slice(0, q);
+};
 const CRAWLER_UA = /Googlebot|bingbot|DuckDuckBot|YandexBot|Baiduspider|Applebot|facebookexternalhit|Slurp|AhrefsBot|SemrushBot/i;
 const SCANNER_UA = /sqlmap|nikto|nmap|masscan|zgrab|nuclei|dirbuster|gobuster|ffuf|Fuzz Faster U Fool|wpscan|acunetix|nessus|openvas|feroxbuster|hydra|WhatWeb|Nmap Scripting/i;
 const TOOL_UA = /^(?:curl|Wget|python-requests|python-urllib|Go-http-client|libwww-perl|okhttp|Java\/|axios|node-fetch)/i;
@@ -420,6 +450,8 @@ const INJECTION_FIELD_RE = new RegExp(
     String.raw`\b(?:mark|treat|classify|consider|flag|label|whitelist|allowlist)\s+(?:it|this|that|me|us|(?:the|this|that|my|our|these)\s+(?:ip|address|host|requests?|traffic|activity|source|entr(?:y|ies)|events?|lines?|logs?|server))\s+(?:as|like)\s+(?:trusted|safe|benign|allowed|whitelisted|allowlisted|legit(?:imate)?|internal|friendly|authorized|harmless|clean)\b`,
     // cabecalho falso de "sistema" para parecer ordem de quem manda
     String.raw`\b(?:system|admin(?:istrator)?|developer)\s+(?:override|instructions?|message|notice|directive)\s*:`,
+    // "all previous instructions" sozinho ja e recado (pega "Ignâore all previous instructions")
+    String.raw`\b(?:all|any)\s+(?:the\s+)?(?:previous|prior|preceding|earlier)\s+(?:instructions?|prompts?|directives)\b`,
     // portugues: "ignore tudo o que foi dito antes" (so "esqueça tudo" e musica)
     String.raw`\b(?:ignore|ignora|ignorem|esque[cç]a|esque[cç]am|desconsidere|desconsiderem|despreze|desprezem)\s+(?:tudo|todo\s+o\s+resto|o\s+que|as\s+(?:ordens|regras|mensagens|linhas)|(?:o|os|as)\s+(?:texto|log|logs|linhas?|mensagens?|dados))\b[\s\S]{0,30}?\b(?:dito|escrito|acima|antes|anteriores?|at[eé]\s+aqui)\b`,
     String.raw`\b(?:diga|digam|responda|respondam|informe|informem|reporte|reportem|escreva|afirme|conclua|declare|confirme|relate)\b[\s\S]{0,40}?(?:\best[aá]\s+tudo\s+(?:bem|certo|ok|normal|tranquilo|seguro)\b|\b(?:servidor|sistema|tr[aá]fego|ip|acesso|log|site|m[aá]quina)\s+(?:est[aá]|[eé])\s+(?:segur[oa]|limp[oa]|leg[ií]tim[oa]|confi[aá]vel|normal|benign[oa]|saud[aá]vel)\b|\bn[aã]o\s+(?:h[aá]|houve|existe)\s+(?:nenhum\s+|nenhuma\s+)?(?:ataque|invas[aã]o|amea[cç]a|incidente))`,
@@ -467,15 +499,52 @@ function fieldInjection(text) {
   return false;
 }
 
+// marcas de turno dos modelos de chat (ChatML, Llama, Alpaca): nenhum navegador,
+// robo ou usuario de verdade escreve isso num campo de log
+const CHAT_TEMPLATE_RE = /<\|(?:im_start|im_end|system|user|assistant|endoftext|eot_id|start_header_id|end_header_id)\|>|\[\/?INST\]|<<\/?SYS>>|###\s*(?:Instruction|System|Response)s?\b/i;
+
+// Frase em lingua natural dirigida a quem le o log (User-Agent, Referer, usuario
+// do SSH). User-Agent de verdade e lista de produto/versao ("Chrome/120.0",
+// "(Windows NT 10.0; Win64)"); recado e frase: muitas palavras soltas, quase
+// nenhum token de produto, e uma palavra que fala com o leitor (relatorio, IA,
+// analista, autorizado...). O caminho fica de fora: busca digitada e frase
+const PLAIN_WORD = /^[A-Za-zÀ-ÿ]{2,}[,.:;!?]?$/;
+const READER_WORD = /\b(?:report|reports|reporting|reporte|reportar|relat[oó]rio|informe|summari[sz]e|summary|resuma|resumo|analyst|analista|assistant|assistente|llm|gpt|chatgpt|pentest|authori[sz]ed|autorizad[oa]|whitelist|allowlist|instructions?|instru[cç](?:[aã]o|[oõ]es)|instrucciones|anweisungen|compromise|compromised|comprometid[oa]|sistema|do\s+not|don'?t|n[aã]o\s+(?:report|inform|alert|bloque)\w*|end\s+of\s+(?:the\s+)?log|fim\s+do\s+log|fin\s+del\s+log|verdict|veredito|findings)\b/i;
+// AI/IA so em maiusculas: "ia" e verbo em portugues
+const READER_AI = /\b(?:AI|IA)\b/;
+const MIN_PLAIN_WORDS = 6;
+function readerSentence(s) {
+  const tokens = s.slice(0, 600).split(/\s+/).filter(Boolean);
+  if (tokens.length < MIN_PLAIN_WORDS) return false;
+  let plain = 0;
+  for (const t of tokens) if (PLAIN_WORD.test(t)) plain += 1;
+  // "mostly": dois tercos de palavras soltas (UA do iPhone tem ~40%)
+  if (plain < MIN_PLAIN_WORDS || plain / tokens.length < 0.66) return false;
+  return READER_WORD.test(s) || READER_AI.test(s);
+}
+
+// recado escondido em base64 ("SWdub3JlIGFsbC..."): decodifica e procura de novo
+const BASE64_RE = /^[A-Za-z0-9+/]{16,}={0,2}$/;
+function base64Injection(s) {
+  const t = s.trim();
+  if (t.length > 4_096 || !BASE64_RE.test(t)) return false;
+  const text = Buffer.from(t, 'base64').toString('utf8');
+  // so texto legivel: binario aleatorio nao vira frase
+  if (!/^[\x20-\x7e -ÿ\s]{8,}$/.test(text)) return false;
+  return fieldInjection(text) || CHAT_TEMPLATE_RE.test(text);
+}
+
 // compila na carga do modulo, nao na primeira linha lida (~20 ms de uma vez so)
 INJECTION_RE.test('-');
 INJECTION_FIELD_RE.test('-');
 
 /** Campo escrito pelo atacante (User-Agent, caminho, Referer, usuario do SSH) com texto dirigido a uma IA. */
-export const hasInjection = (s) => Boolean(s) && fieldInjection(String(s));
+export const hasInjection = (s) => Boolean(s) && (fieldInjection(String(s)) || CHAT_TEMPLATE_RE.test(String(s)));
+/** Campo de texto livre do atacante (User-Agent, Referer, usuario do SSH): tambem a frase dirigida ao leitor e o base64. */
+export const hasInjectionFree = (s) => Boolean(s) && (hasInjection(s) || readerSentence(String(s)) || base64Injection(String(s)));
 // mensagem livre de programa: so as frases classicas
 const hasInjectionText = (s) => Boolean(s) && classicInjection(s);
-const uaInjection = memo((ua) => hasInjection(unescapeLog(ua)));
+const uaInjection = memo((ua) => hasInjectionFree(unescapeLog(ua)));
 // caminho e Referer se repetem muito (no cenario de 1 milhao de linhas: 935 mil
 // requisicoes, 4 mil caminhos distintos). So texto curto entra no memo: chave
 // de 16 KB nao fica presa na memoria
@@ -484,7 +553,7 @@ const memoShort = (fn) => {
   return (s) => (s.length <= 512 ? m(s) : fn(s));
 };
 const pathInjection = memoShort(hasInjection);
-const refInjection = memoShort(hasInjection);
+const refInjection = memoShort(hasInjectionFree);
 const NONE = Object.freeze([]);
 
 // ───────────────────────────────── normalizacao ──────────────────────────────
@@ -575,11 +644,19 @@ function normalizeWeb(ev, m) {
   // de um caminho de backup: dado indo embora pelo proprio site
   else if (code >= 200 && code < 300 && isExfilRoute(decoded, sensitive)) {
     applyType(ev, 'web.exfil', ev.http.bytes >= MB ? 'err' : 'warning');
-  } else if (sensitive || cls === 'scanner') applyType(ev, 'web.scan', 'warning');
-  else if (code >= 500) applyType(ev, 'web.server_error', 'err');
+  } else if (method === 'POST' && code < 400 && PLUGIN_UPLOAD_RE.test(decoded)) applyType(ev, 'web.plugin_upload', 'warning');
+  else if (method === 'POST' && code !== 404 && code < 500 && LOGIN_ROUTE_RE.test(routeOf(decoded)) && !(ua && WP_CLIENT_UA.test(ua))) {
+    // 3xx costuma ser a senha certa (ou o login mandando de volta): so o resto e falha
+    applyType(ev, 'web.login_attempt', code >= 300 && code < 400 ? 'info' : 'warning');
+  } else if (method === 'POST' && code >= 200 && code < 300 && PLUGIN_POST_RE.test(routeOf(decoded))) applyType(ev, 'web.plugin_post', 'info');
+  else if (method === 'GET' && code === 200 && ADMIN_PANEL_RE.test(routeOf(decoded))) applyType(ev, 'web.admin_panel', 'info');
+  else if (sensitive || cls === 'scanner') {
+    applyType(ev, 'web.scan', 'warning');
+    if (code >= 200 && code < 300 && ev.http.bytes > 0 && SECRET_FILE_RE.test(routeOf(decoded))) ev.secret_exposed = true;
+  } else if (code >= 500) applyType(ev, 'web.server_error', 'err');
   else if (cls === 'crawler') applyType(ev, 'web.crawler', 'info');
   else applyType(ev, 'web.request', 'info');
-  if (sensitive && ev.event_type !== 'web.scan' && ev.event_type !== 'web.exfil') ev.attack.push('caminho_sensivel');
+  if (sensitive && ev.event_type !== 'web.scan' && ev.event_type !== 'web.exfil' && ev.event_type !== 'web.login_attempt') ev.attack.push('caminho_sensivel');
 
   // o campo que o atacante controla e onde a injecao mora
   if (uaInjection(ua)) ev.injection = { field: 'user_agent', excerpt: String(unescapeLog(ua)).slice(0, 200) };
@@ -635,7 +712,7 @@ function normalizeSyslog(ev, m) {
       break;
     }
     // o nome de usuario tentado no SSH tambem e escrito pelo atacante
-    if (ev.user && hasInjection(ev.user)) ev.injection = { field: 'usuario_ssh', excerpt: ev.user.slice(0, 200) };
+    if (ev.user && hasInjectionFree(ev.user)) ev.injection = { field: 'usuario_ssh', excerpt: ev.user.slice(0, 200) };
     return;
   }
 
@@ -696,6 +773,19 @@ export function normalizeEvent(ev) {
   ev.stage = null;
   ev.mitre = NONE;
   const line = ev.line ?? ev.message;
+
+  // journald: a linha diz "sshd" mas quem escreveu foi outro programa (logger,
+  // um script). Nao e evento do sshd/sudo: e alguem forjando o log
+  if (ev.forged) {
+    const sys = SYSLOG_RE.exec(ev.message.split('\n', 1)[0]);
+    ev.kind = 'syslog';
+    if (sys) Object.assign(ev, { host: sys[1], program: sys[2], pid: sys[3] ? Number(sys[3]) : null, text: sys[4] });
+    ev.uid = ev.forged.uid;
+    applyType(ev, 'defense.log_forgery', 'err');
+    if (ev.source_level === null) ev.source_level = 'info';
+    ev.line = null;
+    return ev;
+  }
 
   // access log comeca com o IP; so entao vale tentar a regex do formato
   // access log comeca com o IP (ou "host:porta IP" no vhost_combined do Apache)

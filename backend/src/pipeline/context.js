@@ -527,7 +527,7 @@ function renderActors(ctx, max) {
     if (a.ssh.failed || a.ssh.accepted.length || a.ssh.probes) {
       const users = a.ssh.users_sample.length ? ` (${a.ssh.users_sample.slice(0, 8).join(', ')}${a.ssh.users_tried > 8 ? ', …' : ''})` : '';
       const acc = a.ssh.accepted.length ? `logins aceitos: ${a.ssh.accepted.map((x) => `${x.user} via ${x.method} ${hms(x.ts)} ${x.event_id}`).join('; ')}` : 'nenhum login aceito';
-      const tries = a.ssh.failed ? `${n(a.ssh.failed)} falhas (${n(a.ssh.invalid_user)} com usuario inexistente, ${n(a.ssh.root_attempts)} em root), ${n(a.ssh.users_tried)} usuarios testados${users}, ` : 'nenhuma falha, ';
+      const tries = a.ssh.failed ? `${n(a.ssh.failed)} falhas (${n(a.ssh.invalid_user)} com usuario inexistente, ${n(a.ssh.root_attempts)} em root), ${n(a.ssh.users_tried)} ${plural(a.ssh.users_tried, 'usuario testado', 'usuarios testados')}${users}, ` : 'nenhuma falha, ';
       parts.push(`ssh: ${tries}${acc}${a.ssh.probes ? `, ${n(a.ssh.probes)} conexoes encerradas antes da autenticacao` : ''}`);
     }
     if (a.web.requests) {

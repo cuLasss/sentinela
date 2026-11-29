@@ -8,7 +8,8 @@
  * Depois de uma rotacao, o arquivo novo ganha outro nome de evidencia
  * ("auth.log#2"): a linha 40 do arquivo de ontem nunca e confundida com a 40 do de hoje.
  *
- * Sem /var/log/auth.log (Debian 12+ so com journald), segue o journalctl.
+ * Sem /var/log/auth.log (Debian 12+ so com journald), segue o journalctl em JSON:
+ * o leitor confere _COMM/_EXE e marca a linha forjada ("logger -t sshd").
  */
 
 import { open, stat } from 'node:fs/promises';
@@ -143,7 +144,11 @@ export function followJournal({ onLines, since = '6 hours ago', memory = null, m
   const stats = { source: 'journalctl', file: 'journald', kind: 'journald', lines: 0, bytes: 0, rotations: 0, error: null, last_read: null };
   let lineNo = 0;
   let stopped = false;
-  const child = spawn('journalctl', ['-f', '-q', '--no-pager', '-o', 'short-iso-precise', '--since', since], { stdio: ['ignore', 'pipe', 'pipe'] });
+  // JSON e nao texto: o texto mostra so o nome que a linha DIZ ter ("logger -t sshd"
+  // vira sshd); o JSON traz _COMM/_EXE, gravados pelo journald a partir do processo
+  // de verdade. Poucos campos: a memoria de evidencia guarda dezenas de milhares
+  const fields = 'MESSAGE,PRIORITY,SYSLOG_IDENTIFIER,SYSLOG_PID,_PID,_HOSTNAME,_COMM,_EXE,_UID';
+  const child = spawn('journalctl', ['-f', '-q', '--no-pager', '-o', 'json', `--output-fields=${fields}`, '--since', since], { stdio: ['ignore', 'pipe', 'pipe'] });
   child.on('error', (err) => {
     stats.error = `journalctl indisponível (${err.code ?? err.message})`;
   });

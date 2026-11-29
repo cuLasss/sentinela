@@ -241,7 +241,7 @@ export const CaseCard = memo(function CaseCard({ c, ov, onEvidence }) {
           <Sev value={c.severity} large />
         </div>
         <p className="muted small">
-          {when(c.opened_at)} → {when(c.last_ts)} UTC · {span(c.opened_at, c.last_ts)} · {alerts.length} alertas unidos pela Guarda (mesmo IP, sessão de login, conta, servidor externo ou script do site)
+          {when(c.opened_at)} → {when(c.last_ts)} UTC · {span(c.opened_at, c.last_ts)} · {alerts.length === 1 ? '1 alerta da Guarda' : `${alerts.length} alertas unidos pela Guarda (mesmo IP, sessão de login, conta, servidor externo ou script do site)`}
         </p>
         <div className="entities" aria-label="Entidades envolvidas">
           {c.entities.ips.map((ip) => {

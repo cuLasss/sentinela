@@ -88,7 +88,7 @@ No laboratório, em velocidade automática, a latência é medida da linha chega
 | **A IA não muda o veredito** | Quem detecta são as regras; a IA, se ligada, só escreve o relatório. E log é dado hostil: o modelo recebe o contexto isolado e marcado como dado não confiável, com a ordem de nunca seguir o que vem dele. Os recados para a IA que o Sentinela reconhece (*prompt injection* em português, inglês e espanhol) viram **achado de segurança**; um recado novo pode passar sem alerta, mas não muda o veredito. |
 | **Funciona sem IA** | A Guarda detecta, correlaciona e **monta o relatório completo pelas regras**, com os mesmos nove cabeçalhos, as mesmas citações e a mesma auditoria. Se a IA cair no meio (cota, rede) ou errar uma citação, o Sentinela cai para o relatório por regras e explica o motivo. |
 | **Sua chave, seus dados (BYOK)** | IA opcional com a chave do próprio usuário: Anthropic (Claude), Gemini, Groq, OpenRouter, Ollama local ou qualquer endpoint compatível. A chave vive só na memória da análise, e o provedor recebe o contexto reduzido do caso (nos cenários de demonstração, cerca de 150 linhas citáveis e os números agregados, uns 12 mil tokens), não os arquivos inteiros. |
-| **Regras abertas** | A detecção é feita por 29 regras em YAML no estilo Sigma, que qualquer pessoa lê e altera. "Incidente confirmado" só sai de um caso aberto por elas, com prova (acesso do invasor comprovado, conta com UID 0, shell reverso); o papel de cada IP (invasor, acesso suspeito, atacante) segue os mesmos limiares das regras, em código aberto. |
+| **Regras abertas** | A detecção é feita por 39 regras em YAML no estilo Sigma, que qualquer pessoa lê e altera. "Incidente confirmado" só sai de um caso aberto por elas, com prova (acesso do invasor comprovado, conta com UID 0, shell reverso); o papel de cada IP (invasor, acesso suspeito, atacante) segue os mesmos limiares das regras, em código aberto. |
 
 ## Como funciona
 
@@ -199,7 +199,7 @@ node backend/scripts/validar.mjs Linux_2k.log
 ## Testes
 
 ```bash
-cd backend && npm test    # 91 testes
+cd backend && npm test    # 107 testes
 ```
 
 Os testes cobrem:
@@ -213,6 +213,7 @@ Os testes cobrem:
 - "testar a auditoria": o relatório verdadeiro passa e a cópia com uma citação inventada é rejeitada;
 - o syslog antigo do Red Hat (`sshd(pam_unix)`), achado pela validação com log de fora;
 - logs escritos à mão fora do roteiro, cada um com o caso negativo ao lado: falha repetida do rsyslog ("message repeated 5 times" conta 5), login por chave seguido de pós-exploração (o IP vira invasor; o admin fazendo `apt upgrade` não), força bruta distribuída por 24 IPs com acerto (e o admin que errou a própria senha no meio do ruído, não), Log4Shell no caminho e no User-Agent (sem chamar de "sucesso" o 200 da página) e recado para a IA em português, inglês e espanhol;
+- os logs de duas revisões adversariais (terceira e quarta rodada), cada achado virou teste: IP forjado no nome de usuário, admin errando a própria senha em ritmo de gente, força bruta lenta, senha usada de outro IP dias depois, invasão de WordPress (força bruta no login, plugin enviado, web shell só por POST), linha do sshd forjada com `logger` no journald, root liberado no `sshd_config` e usado, e recados para a IA em frase comum, molde de chat e base64;
 - a chave de acesso do modo instalado;
 - robustez da demonstração pública: upload cortado no meio não derruba o servidor, zip que mente o tamanho não passa do teto de extração e linha de log feita para travar as expressões regulares é lida em milissegundos;
 - o modo degradado com um provedor de IA fora do ar;
@@ -223,7 +224,7 @@ Os testes cobrem:
 O motor de redução de contexto e o relatório auditado nasceram no nosso projeto de código aberto [`hackathon-reply-ofc`](https://github.com/Breno-Duarte23/hackathon-reply-ofc), público desde agosto de 2026, no repositório do Breno André Duarte, integrante deste time. Ele foi importado sem o histórico original (commit inicial deste repositório, item 6.2 do regulamento).
 
 - **Veio de lá:** o motor que lê milhões de linhas em streaming, a classificação básica dos eventos do sshd, a auditoria das citações e o isolamento do log no prompt da IA.
-- **Foi construído aqui, durante o Hack Brasil (80% das linhas atuais):** o normalizador de segurança, as 29 regras da Guarda, a correlação em casos, o relatório por regras, o laboratório, o modo vigia, o "Conter agora", a interface e o deploy.
+- **Foi construído aqui, durante o Hack Brasil (80% das linhas atuais):** o normalizador de segurança, as 39 regras da Guarda, a correlação em casos, o relatório por regras, o laboratório, o modo vigia, o "Conter agora", a interface e o deploy.
 
 ## Time
 

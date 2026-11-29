@@ -2,7 +2,7 @@ title: Senha da conta atacada usada a partir de outro IP
 id: ssh-senha-de-outro-ip
 status: stable
 description: >
-  Um IP martelou a senha de uma conta e, horas depois, essa conta recebeu login
+  Um IP martelou a senha de uma conta e, horas ou dias depois, essa conta recebeu login
   por senha de OUTRO IP, que não tinha errado nenhuma. É a senha descoberta por
   um robô e usada de outra máquina, ou o dono entrando de casa depois do
   ataque. Sem outro sinal, é suspeita: confira com o dono da conta.
@@ -21,7 +21,8 @@ correlation:
   type: distributed_then_access
   rules: [falhas, acesso]
   group-by: [host]
-  timespan: 6h
+  # senha vazada e usada dias depois: a janela e de uma semana
+  timespan: 7d
   min-distinct: 1
   min-distinct-user: 1
   # um IP so com 8 ou mais senhas erradas NESSA conta: forca bruta, nao ruido

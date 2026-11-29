@@ -44,7 +44,10 @@ const SERVICE_ACCOUNT = /^(?:www-data|nginx|apache|httpd|nobody|daemon|php-fpm|t
 const FIELD = { user_agent: 'User-Agent', referer: 'Referer', caminho: 'caminho da URL', usuario_ssh: 'usuário do SSH', mensagem: 'mensagem' };
 
 const uniq = (arr) => [...new Set(arr)];
-const lowerFirst = (s) => s.charAt(0).toLowerCase() + s.slice(1);
+// '1 usuário testado', '3 usuários testados'
+const count = (k, one, many) => `${n(k)} ${Number(k) === 1 ? one : many}`;
+// sigla no comeco (POST, SSH) fica como esta
+const lowerFirst = (s) => (/^[A-Z]{2}/.test(s) ? s : s.charAt(0).toLowerCase() + s.slice(1));
 const list = (arr) => (arr.length <= 1 ? arr.join('') : `${arr.slice(0, -1).join(', ')} e ${arr.at(-1)}`);
 const routeOf = (p) => String(p ?? '').split('?')[0];
 const span = (ms) => (ms < 60_000 ? `${Math.max(1, Math.round(ms / 1000))} s` : ms < 3_600_000 ? `${Math.round(ms / 60_000)} min` : `${(ms / 3_600_000).toFixed(1).replace('.0', '').replace('.', ',')} h`);
@@ -99,6 +102,9 @@ export function buildRuleReport(ctx) {
   // o mesmo web shell usado por quem NAO e o IP que o instalou
   const reuse = viaWeb ? shellAls.filter((al) => !al.evidence.some((id) => ev(id)?.src_ip === entryEv.src_ip)) : [];
   const exfilAls = byRule('web-exfiltracao');
+  // entrada pelo painel do site: senha adivinhada e login aceito (prova de acesso)
+  const panelAl = byRule('web-login-depois-de-forca-bruta').find((al) => !al.suppressed && al.access_proof === 'sempre') ?? null;
+  const panelEntry = !entry && panelAl ? panelAl.evidence.at(-1) : null;
   const kindOf = (id) => ev(id).cmd_type ?? ev(id).type;
   const cronIds = ids.filter((id) => ev(id).via === 'cron');
   const credIds = ids.filter((id) => kindOf(id) === 'cred.file_read');
@@ -170,6 +176,9 @@ export function buildRuleReport(ctx) {
       if (up) parts.push(`O IP ${entryEv.src_ip} enviou um arquivo pelo formulário ${code(routeOf(up.http.path), 60)} em ${when(up.ts)} (${cite(webUpload)}) e, ${span(Date.parse(entryEv.ts) - Date.parse(up.ts))} depois, abriu esse arquivo como programa: ${code(shellPath, 70)} respondeu como script (${cite(entry)}) [fonte:casos].`);
       else parts.push(`O IP ${entryEv.src_ip} acessou com sucesso o script ${code(shellPath, 70)} em ${when(entryEv.ts)} (${cite(entry)}) [fonte:casos].`);
       if (shellCmds) parts.push(`É um web shell: ${n(shellCmds)} comando(s) rodaram no servidor pelo navegador${webUser ? `, como ${webUser}, o usuário do site` : ''} (${cite(shellAls.map((al) => al.evidence[0]))}).`);
+    } else if (panelEntry) {
+      const pe = ev(panelEntry);
+      parts.push(`O IP ${pe.src_ip} errou a senha do painel do site várias vezes e, em ${when(pe.ts)}, o login deu certo: ${pe.http.method} ${code(routeOf(pe.http.path), 60)} → ${pe.http.status} (${cite(panelAl.evidence[0], panelEntry)}) [fonte:casos].`);
     } else {
       parts.push(`A Guarda abriu o caso ${lead.id} — ${lead.title} — unindo ${lead.alerts.length} alertas (${cite(lead.evidence.slice(0, 2))}) [fonte:casos]. Os logs enviados não mostram por onde o invasor entrou.`);
     }
@@ -222,7 +231,7 @@ export function buildRuleReport(ctx) {
       const lastMark = i === timeline.length - 1 ? '**DESFECHO** — ' : '';
       if (t.kind === 'falhas') {
         const a = ctx.actors.find((x) => x.ip === t.ip);
-        out.push(`- ${first}${lastMark}${when(t.from)} → ${hms(t.to)} — ${a ? n(a.ssh.failed) : t.ids.length} falhas de senha SSH vindas de ${t.ip}${a ? `, ${n(a.ssh.users_tried)} usuários testados` : ''} · Acesso inicial T1110 (${cite(t.ids[0], t.ids.at(-1))}) [fonte:atores]`);
+        out.push(`- ${first}${lastMark}${when(t.from)} → ${hms(t.to)} — ${a ? n(a.ssh.failed) : t.ids.length} falhas de senha SSH vindas de ${t.ip}${a ? `, ${count(a.ssh.users_tried, 'usuário testado', 'usuários testados')}` : ''} · Acesso inicial T1110 (${cite(t.ids[0], t.ids.at(-1))}) [fonte:atores]`);
         return;
       }
       if (t.kind === 'varredura') {
@@ -257,7 +266,7 @@ export function buildRuleReport(ctx) {
         if (fromIp.length > 1) out.push(`- **Mesmo IP**: ${ip} aparece em ${fromIp.length} alertas do caso — ${uniq(fromIp.map((al) => al.title.toLowerCase())).join('; ')} (${cite(fromIp.map((al) => al.evidence[0]))}) [fonte:alertas].`);
       }
       for (const s of caseLogins) {
-        if (s.commands.length) out.push(`- **Mesma sessão**: os ${s.commands_total} comandos via sudo foram atribuídos à sessão ${s.id}, aberta pelo login de ${s.ip} (${cite(s.start_event)}) e encerrada em ${s.end_ts ? hms(s.end_ts) : 'aberta no fim do lote'}${s.end_event ? ` (${cite(s.end_event)})` : ''} — pelo PID do sshd, usuário e janela de tempo${s.ambiguous ? '; ATENÇÃO: atribuição ambígua, havia outra sessão do mesmo usuário aberta' : ''} [fonte:sessoes_de_login].`);
+        if (s.commands.length) out.push(`- **Mesma sessão**: ${s.commands_total === 1 ? 'o único comando via sudo foi atribuído' : `os ${n(s.commands_total)} comandos via sudo foram atribuídos`} à sessão ${s.id}, aberta pelo login de ${s.ip} (${cite(s.start_event)}) e ${s.end_ts ? `encerrada às ${hms(s.end_ts)}` : 'ainda aberta no fim do lote'}${s.end_event ? ` (${cite(s.end_event)})` : ''} — pelo PID do sshd, usuário e janela de tempo${s.ambiguous ? '; ATENÇÃO: atribuição ambígua, havia outra sessão do mesmo usuário aberta' : ''} [fonte:sessoes_de_login].`);
       }
       for (const ioc of iocs) {
         const withIoc = caseAlerts.filter((al) => al.evidence.some((id) => ev(id)?.cmd?.toLowerCase().includes(ioc)));
@@ -372,6 +381,10 @@ export function buildRuleReport(ctx) {
     const how = webUpload ? `envio de arquivo sem validação suficiente no formulário ${routeOf(ev(webUpload).http.path)}, com a pasta de uploads executando scripts` : `script executável exposto em ${shellPath}`;
     const chain = [webUpload ? 'envio aceito' : null, 'script executado pelo navegador', `comandos${webUser ? ` como ${webUser}` : ''}`, cronIds.length ? 'agendamento no cron' : null, exfilAls.length ? 'dados baixados pelo próprio site' : null].filter(Boolean).join(' → ');
     lines['Causa raiz'] = `Causa raiz candidata, pela cadeia dos alertas: **${how}**, o que deu a ${entryEv.src_ip} um web shell no servidor, seguido de ${stepText.join(', ') || 'ações registradas no caso'}. Mecanismo: ${chain} (${cite(webUpload, entry)}) [fonte:casos]. Não demonstrado no contexto: o conteúdo do script enviado${iocs.length ? ` e do que foi baixado de ${list(iocs)}` : ''} — isso exige perícia no servidor.`;
+  } else if (lead && panelEntry) {
+    const steps = caseAlerts.filter((al) => RANK[al.severity] >= 3 && al !== panelAl);
+    const stepText = uniq(steps.map((al) => `${lowerFirst(al.title)} (${cite(al.evidence.at(-1))})`));
+    lines['Causa raiz'] = `Causa raiz candidata, pela cadeia dos alertas: **senha do painel do site adivinhada por força bruta**, sem limite de tentativas no login${stepText.length ? `, seguida de ${stepText.join(', ')}` : ''}. Mecanismo: tentativas repetidas → login aceito no painel${byRule('web-plugin-enviado').length ? ' → plugin enviado pelo painel' : ''}${byRule('web-shell-plugin').length || byRule('web-shell-post').length ? ' → POST direto no script do plugin' : ''} (${cite(panelAl.evidence[0], panelEntry)}) [fonte:casos]. Não demonstrado no contexto: como a senha foi obtida e o conteúdo do que foi enviado ao site — isso exige perícia no servidor.`;
   } else if (lead) {
     const steps = caseAlerts.filter((al) => RANK[al.severity] >= 3);
     lines['Causa raiz'] = `Causa raiz não demonstrada: o caso ${lead.id} reúne ${uniq(steps.map((al) => `${al.title.toLowerCase()} (${cite(al.evidence.at(-1))})`)).join(', ') || 'alertas da Guarda'}, mas a porta de entrada — o login ou a requisição que deu o primeiro acesso — não está nos logs enviados [fonte:casos] [fonte:lacunas]. Teste: incluir no lote o auth.log e o access log do mesmo período.`;
@@ -480,7 +493,7 @@ export function buildRuleReport(ctx) {
       why = 'cadeia fechada: envio do arquivo, execução do script e comandos pelo mesmo web shell';
     } else if (lead) {
       pct = 70;
-      why = entry ? 'caso aberto pela Guarda, mas sem todos os elos da cadeia demonstrados' : 'caso aberto pela Guarda, sem a porta de entrada nos logs enviados';
+      why = entry || panelEntry ? 'caso aberto pela Guarda, mas sem todos os elos da cadeia demonstrados' : 'caso aberto pela Guarda, sem a porta de entrada nos logs enviados';
     } else if (as.verdict === 'tentativa_sem_sucesso' || as.verdict === 'sem_sinal') {
       pct = 80;
       why = 'ausência de acesso verificada nos logs de autenticação do lote';

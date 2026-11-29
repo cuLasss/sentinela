@@ -99,7 +99,10 @@ export function createEngine(rules) {
       s.clean = KEY_METHODS.has(s.method) && Boolean(s.ip) && actors.quiet(s.ip);
       if (s.clean) cleanLogins.add(s.id);
     }
-    const g = guard.end({ catchAll, cleanLogins });
+    // sessao com comando suspeito: pos-invasao, o que confirma a forca bruta de
+    // ritmo humano que entrou nela
+    const busyLogins = new Set(loginsRes.sessions.filter((s) => s.suspicious > 0).map((s) => s.id));
+    const g = guard.end({ catchAll, cleanLogins, busyLogins, browsed: actors.browsed });
     // as fases do caso incluem o que foi feito DENTRO das sessoes do invasor,
     // nao so o que disparou regra (um "id" de reconhecimento e descoberta)
     for (const c of g.cases) {

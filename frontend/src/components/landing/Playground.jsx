@@ -172,7 +172,7 @@ export default function Playground({ onOpen, notify }) {
         {state === 'running' && (
           <div className="pg-empty">
             <Spinner label="Analisando" />
-            <p>Lendo as linhas, aplicando 29 regras, ligando as evidências…</p>
+            <p>Lendo as linhas, aplicando 39 regras, ligando as evidências…</p>
           </div>
         )}
         {state === 'error' && (

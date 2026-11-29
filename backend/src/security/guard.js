@@ -198,11 +198,32 @@ const mitreFromTags = (tags = []) =>
     .map((t) => (/^attack\.t\d{4}(\.\d{3})?$/i.test(t) ? t.slice(7).toUpperCase() : /^atlas\.aml\.t\d{4}$/i.test(t) ? t.slice(6).toUpperCase() : null))
     .filter(Boolean);
 
-function capOf(doc, where) {
-  const v = doc.teto_sessao_por_chave;
+function capOf(doc, where, key = 'teto_sessao_por_chave') {
+  const v = doc[key];
   if (v === undefined || v === null) return null;
-  if (!LEVELS[v]) throw new Error(`${where}: teto_sessao_por_chave "${v}" invalido (use ${Object.keys(LEVELS).join(', ')})`);
+  if (!LEVELS[v]) throw new Error(`${where}: ${key} "${v}" invalido (use ${Object.keys(LEVELS).join(', ')})`);
   return LEVELS[v];
+}
+
+// Sinal de ROBO numa rajada de senhas erradas antes do login. Sem nenhum deles e
+// o dono errando a propria senha: uma conta so, ritmo de gente, poucas falhas.
+// Ritmo: depois de cada senha errada o PAM segura ~2 s e a pessoa digita de
+// novo; gente leva 5 s ou mais por tentativa (o admin do juri 4: uma a cada 8 s)
+export const ROBOT = { users: 2, medianGapMs: 5_000, fails: 20 };
+
+/** Contas, ritmo e tamanho da rajada (etapa A de um temporal_ordered). */
+function burstStats(q, total) {
+  const users = new Set();
+  const gaps = [];
+  for (let i = 0; i < q.length; i++) {
+    if (q[i].user) users.add(q[i].user);
+    const d = i ? q[i].ts_ms - q[i - 1].ts_ms : NaN;
+    if (Number.isFinite(d)) gaps.push(d);
+  }
+  gaps.sort((x, y) => x - y);
+  const median = gaps.length ? gaps[Math.floor(gaps.length / 2)] : null;
+  const robot = users.size >= ROBOT.users || (median !== null && median < ROBOT.medianGapMs) || total >= ROBOT.fails;
+  return { users: users.size, median_gap_ms: median, fails: total, robot };
 }
 
 export function compileRule(doc, source = 'regra') {
@@ -276,6 +297,10 @@ export function compileRule(doc, source = 'regra') {
     caseTitle: doc.case_title ? String(doc.case_title) : null,
     accessProof: ['sempre', 'com_outro', 'suspeita'].includes(doc.prova_acesso) ? doc.prova_acesso : null,
     cap: capOf(doc, where),
+    // forca bruta sem sinal de robo e sem pos-invasao: cai para este nivel
+    humanCap: capOf(doc, where, 'teto_sem_sinal_de_robo'),
+    // IP que tambem navegou no site como gente: cai para este nivel
+    browseCap: capOf(doc, where, 'teto_se_navegou'),
     falsepositives: doc.falsepositives ?? [],
     response: doc.response ?? [],
     window: correlation?.window ?? parseDuration(doc.dedup ?? '30m', `${where}.dedup`),
@@ -536,7 +561,8 @@ export function createGuard(rules = loadRules()) {
       // espalhadas: a rajada curta e de outra regra; aqui e a forca bruta lenta
       const spread = st.q.length ? st.q.at(-1).ts_ms - st.q[0].ts_ms : 0;
       if (st.w >= need && st.w <= most && st.q.length && spread >= c.minSpan) {
-        raise(rule, g, ev, { count: st.w + 1, seed: [...st.q.slice(0, EVIDENCE_HEAD - 1), st.q.at(-1)], vars: { a_count: st.w, gap: fmtSpan(ev.ts_ms - st.q.at(-1).ts_ms), spread: fmtSpan(spread) } });
+        const burst = rule.humanCap ? burstStats(st.q, st.w) : undefined;
+        raise(rule, g, ev, { count: st.w + 1, seed: [...st.q.slice(0, EVIDENCE_HEAD - 1), st.q.at(-1)], vars: { a_count: st.w, gap: fmtSpan(ev.ts_ms - st.q.at(-1).ts_ms), spread: fmtSpan(spread), burst } });
         reset(st);
       }
       return;
@@ -565,9 +591,10 @@ export function createGuard(rules = loadRules()) {
      * devolve com 200 para qualquer caminho, como um SPA). Alerta que so se
      * sustenta num 200 desse tamanho nao prova execucao e cai para baixa.
      */
-    end({ catchAll = new Set(), cleanLogins = null } = {}) {
+    end({ catchAll = new Set(), cleanLogins = null, busyLogins = null, browsed = null } = {}) {
       const suppressed = alerts.map(finalizeAlert).map((al) => suppressCatchAll(al, catchAll));
-      const finalized = cleanLogins ? capCleanSessions(suppressed, cleanLogins) : suppressed;
+      const capped = cleanLogins ? capCleanSessions(suppressed, cleanLogins) : suppressed;
+      const finalized = capBrowsing(capHumanBursts(capped, busyLogins), browsed);
       return { alerts: finalized, cases: buildCases(finalized), by_rule: summarizeByRule(finalized), dropped, catch_all: [...catchAll], suspects: suspectIps(finalized) };
     },
   };
@@ -600,6 +627,10 @@ function finalizeAlert(a) {
     status: trigger.http?.status ?? '?',
     size: trigger.http ? fmtBytes(trigger.http.bytes ?? 0) : '?',
     by: executor ? ` (comando executado por ${executor})` : '',
+    program: trigger.program ?? '?',
+    // linha forjada no journald: o processo que de fato escreveu
+    comm: trigger.forged?.comm ?? '?',
+    uid: trigger.forged?.uid ?? '?',
     ...Object.fromEntries(Object.entries(a.group).map(([k, v]) => [k, v])),
     ...a.vars,
   };
@@ -626,7 +657,52 @@ function finalizeAlert(a) {
     case_title: r.caseTitle,
     access_proof: r.accessProof,
     cap: r.cap,
+    human_cap: r.humanCap,
+    browse_cap: r.browseCap,
+    burst: a.vars.burst ?? null,
   };
+}
+
+// ───────────────────── forca bruta sem sinal de robo ─────────────────────────
+// Oito senhas erradas numa conta so, uma a cada 6-9 s, e o login certo: e o
+// admin errando a propria senha, nao invasao provada. A regra so confirma com
+// sinal de atacante (mais de uma conta, ritmo de maquina, 20+ falhas) ou com
+// pos-invasao depois do login; sem isso cai para o teto e so levanta suspeita
+const POST_STAGES = new Set(['execucao', 'descoberta', 'escalada', 'persistencia', 'evasao', 'exfiltracao']);
+
+function capHumanBursts(alerts, busyLogins) {
+  return alerts.map((al) => {
+    if (!al.human_cap || !al.burst || al.burst.robot || SEVERITY_RANK[al.severity] <= SEVERITY_RANK[al.human_cap]) return al;
+    const access = [...al.evidence].reverse().find((e) => ACCEPTED.has(e.event_type) || e.event_type?.startsWith('web.')) ?? al.evidence.at(-1);
+    const lid = access?.login_id ?? null;
+    const at = access?.ts_ms ?? 0;
+    // pos-invasao: sessao do login com comando suspeito, ou outro alerta depois
+    // do login ligado a ela (comando via sudo) ou ao mesmo IP
+    const post = (lid && busyLogins?.has(lid)) || alerts.some((o) => o !== al && !o.suppressed && SEVERITY_RANK[o.severity] >= SEVERITY_RANK.media && o.evidence.some((e) => e.ts_ms >= at && e.stage && POST_STAGES.has(e.stage) && ((lid && e.login_ids?.includes(lid)) || (access?.src_ip && e.src_ip === access.src_ip && e !== access))));
+    if (post) return al;
+    const b = al.burst;
+    const pace = b.median_gap_ms !== null ? `, uma a cada ~${fmtSpan(b.median_gap_ms)}` : '';
+    const who = b.users === 1 ? 'numa conta só' : 'sem conta registrada';
+    return {
+      ...al,
+      severity: al.human_cap,
+      access_proof: 'suspeita',
+      capped: 'ritmo_humano',
+      reason: `${al.reason} — ${b.fails} falhas ${who}${pace}, sem comando de pós-invasão depois: ritmo de gente, provavelmente o dono errando a senha (confirme com ele)`,
+    };
+  });
+}
+
+// IP que tambem navegou no site (pediu paginas comuns): o POST direto no
+// script do plugin e mais provavelmente o proprio site funcionando
+function capBrowsing(alerts, browsed) {
+  if (!browsed) return alerts;
+  return alerts.map((al) => {
+    if (!al.browse_cap || SEVERITY_RANK[al.severity] <= SEVERITY_RANK[al.browse_cap]) return al;
+    const ips = [...new Set(al.evidence.map((e) => e.src_ip).filter(Boolean))];
+    if (!ips.length || !ips.every((ip) => browsed(ip))) return al;
+    return { ...al, severity: al.browse_cap, capped: 'navegou', reason: `${al.reason} — o mesmo IP também navegou no site normalmente: provável funcionamento do próprio plugin (confira o arquivo)` };
+  });
 }
 
 // ─────────────────────── sessao por chave (rotina de admin) ───────────────────
@@ -676,7 +752,7 @@ function suspectIps(alerts) {
 // Regras cujo alerta depende de a resposta do site ser de verdade: num site que
 // devolve 200 com a mesma pagina para qualquer caminho, "/shell.php?cmd=id → 200"
 // e so a pagina inicial de novo, nao um web shell.
-const NEEDS_REAL_RESPONSE = new Set(['web-shell', 'web-exploracao-com-sucesso', 'web-upload-executado', 'web-exfiltracao', 'credenciais-lidas', 'agendamento-malicioso']);
+const NEEDS_REAL_RESPONSE = new Set(['web-shell', 'web-exploracao-com-sucesso', 'web-upload-executado', 'web-exfiltracao', 'credenciais-lidas', 'agendamento-malicioso', 'web-segredo-exposto']);
 
 function suppressCatchAll(al, catchAll) {
   if (!catchAll.size || !NEEDS_REAL_RESPONSE.has(al.rule_id)) return al;
@@ -701,7 +777,11 @@ function suppressCatchAll(al, catchAll) {
 // regra prova sozinha (forca bruta que deu certo, web shell que respondeu
 // comando). "com_outro": so quando o caso ja tem outra prova (conta criada e usada).
 const ACCEPTED = new Set(['auth.ssh.accepted', 'auth.ssh.root_accepted']);
-const accessEvent = (e) => !e.catch_all && e.src_ip && (ACCEPTED.has(e.event_type) || (e.event_type === 'web.webshell' && e.via === 'webshell' && e.http?.status >= 200 && e.http?.status < 300));
+const ok2xx = (e) => e.http?.status >= 200 && e.http?.status < 300;
+// no site: o login que deu certo (redirecionou ou abriu o painel) e o script do
+// plugin respondendo — so contam dentro de regra que prova acesso
+const webAccess = (e) => (e.event_type === 'web.login_attempt' && e.http.status >= 300 && e.http.status < 400) || e.event_type === 'web.admin_panel' || (e.event_type === 'web.plugin_post' && ok2xx(e));
+const accessEvent = (e) => !e.catch_all && e.src_ip && (ACCEPTED.has(e.event_type) || (e.event_type === 'web.webshell' && e.via === 'webshell' && ok2xx(e)) || webAccess(e));
 
 function accessIpsOf(members) {
   const proven = members.filter((m) => m.access_proof === 'sempre' && !m.suppressed);
@@ -747,7 +827,7 @@ function alertKeys(al) {
     for (const ioc of iocs(ev.cmd)) keys.add(`ioc:${ioc}`);
     // o mesmo script malicioso do site, respondendo com sucesso, e a mesma porta
     // dos fundos — mesmo quando quem a usa chega de outro IP
-    if (ev.http && ev.http.status >= 200 && ev.http.status < 300 && ev.attack?.some((x) => x === 'webshell' || x === 'script_em_uploads')) keys.add(`script:${ev.http.path.split('?')[0]}`);
+    if (ev.http && ev.http.status >= 200 && ev.http.status < 300 && (ev.event_type === 'web.plugin_post' || ev.attack?.some((x) => x === 'webshell' || x === 'script_em_uploads'))) keys.add(`script:${ev.http.path.split('?')[0]}`);
   }
   for (const [k, v] of Object.entries(al.group)) if (['user', 'target_user', 'conta'].includes(k)) keys.add(`conta:${host}|${v}`);
   return keys;
@@ -822,7 +902,9 @@ function buildCases(alerts) {
       headline: members.filter((m) => SEVERITY_RANK[m.severity] >= SEVERITY_RANK.media).map((m) => m.reason),
     });
   }
-  cases.sort((x, y) => SEVERITY_RANK[y.severity] - SEVERITY_RANK[x.severity] || x.opened_at.localeCompare(y.opened_at));
+  // mesma severidade: o caso com acesso provado vem primeiro (e a manchete)
+  const proven = (c) => (c.entities.access_ips.length ? 1 : 0);
+  cases.sort((x, y) => SEVERITY_RANK[y.severity] - SEVERITY_RANK[x.severity] || proven(y) - proven(x) || x.opened_at.localeCompare(y.opened_at));
   cases.forEach((c, i) => (c.id = `cs_${String(i + 1).padStart(3, '0')}`));
   // cada alerta sabe a que caso pertence (a tela agrupa por isso)
   for (const c of cases) for (const id of c.alerts) {

@@ -9,6 +9,11 @@ case_title: Invasão por força bruta SSH
 # errou varias vezes e entrou por senha: o login aceito prova o acesso do invasor
 prova_acesso: sempre
 level: critical
+# so e prova com sinal de atacante: mais de uma conta tentada, ritmo de maquina
+# (intervalo mediano abaixo de 3 s), 20 ou mais falhas, ou pos-invasao depois do
+# login. Uma conta so, uma senha a cada 6-9 s e nada depois: e o dono errando a
+# senha. Ai o alerta cai para media e o IP fica como suspeito (confirme com ele)
+teto_sem_sinal_de_robo: medium
 stage: acesso_inicial
 tags: [attack.credential_access, attack.t1110.001, attack.initial_access, attack.t1078]
 detection:
@@ -31,7 +36,7 @@ correlation:
     falhas: 8
 summary: "{a_count} falhas de senha vindas de {src_ip} e, {gap} depois da última, login por senha aceito como {user} em {host}"
 falsepositives:
-  - Administrador que esqueceu a senha e acertou depois de várias tentativas (confira se o IP é conhecido e se o login veio da rede interna)
+  - Administrador que esqueceu a senha e acertou depois de várias tentativas (numa conta só, em ritmo de gente e sem nada suspeito depois, o alerta já cai para média)
 response:
   - Bloquear o IP de origem no firewall
   - Encerrar as sessões abertas pela conta e trocar a senha dela

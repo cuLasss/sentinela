@@ -1,0 +1,21 @@
+title: Arquivo de segredo servido pelo site
+id: web-segredo-exposto
+status: stable
+description: >
+  O site respondeu 200, com conteúdo, a /.env ou /.git/config: senhas do banco,
+  chaves de API ou o histórico do código podem estar públicos. Fica em média
+  porque site que devolve a mesma página para qualquer caminho (SPA) também
+  responde 200 aqui; a página padrão rebaixa o alerta.
+level: medium
+stage: descoberta
+tags: [attack.credential_access, attack.t1552.001]
+detection:
+  segredo:
+    event_type: web.scan
+    secret_exposed: true
+group-by: [src_ip]
+summary: "{src_ip} baixou {endpoint} com resposta {status} ({size}): o arquivo existe e está público"
+falsepositives:
+  - Site que devolve a mesma página para qualquer caminho (confira o tamanho da resposta)
+response:
+  - Tirar o arquivo do diretório público e trocar as senhas e chaves que ele contém

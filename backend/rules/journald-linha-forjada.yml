@@ -1,0 +1,22 @@
+title: Linha forjada no journald
+id: journald-linha-forjada
+status: stable
+description: >
+  Uma linha do journald diz ser do sshd, do sudo ou do cron, mas o journald
+  registrou que quem a escreveu foi outro programa (o logger, um script). É
+  alguém plantando evento falso no log: para despistar, culpar outra pessoa ou
+  enganar quem analisa. A linha não é tratada como evento do programa que ela
+  diz ser.
+level: high
+stage: evasao
+tags: [attack.defense_evasion, attack.t1036, attack.impact, attack.t1565.001]
+detection:
+  forjada:
+    event_type: defense.log_forgery
+group-by: [host]
+summary: "linha forjada no journald (escrita por {comm}, uid {uid}) dizendo ser {program} em {host}"
+falsepositives:
+  - Script de teste que usa "logger -t sshd" de propósito (deveria estar combinado)
+response:
+  - Descobrir a conta dona do uid e o que ela rodou nesse horário
+  - Conferir os eventos verdadeiros do sshd e do sudo no mesmo período (journalctl _COMM=sshd)

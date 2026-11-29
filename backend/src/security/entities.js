@@ -24,6 +24,7 @@
  */
 
 import { isPrivateIp } from './normalize.js';
+import { ROBOT } from './guard.js';
 
 const MAX_USERS = 200;
 const MAX_PATHS = 12;
@@ -38,10 +39,28 @@ const WEB_ATTACK = new Set(['web.attack', 'web.webshell']);
 // senha adivinhada so abre login por senha (o PAM do sshd aparece como keyboard-interactive)
 export const PASSWORD_METHODS = new Set(['password', 'keyboard-interactive/pam']);
 // os mesmos numeros de ssh-forca-bruta-com-acesso.yml: 8 senhas erradas nos 15 min
-// antes do login. O papel e a regra concordam (cinco senhas erradas e o login
-// certo sao o admin errando a propria senha: suspeito, nao invasor)
+// antes do login, E sinal de robo (mais de uma conta, ritmo de maquina ou 20+
+// falhas; ver ROBOT em guard.js). O papel e a regra concordam: o admin errando a
+// propria senha (uma conta, uma tentativa a cada 6 s) e suspeito, nao invasor
 const BURST_MIN = 8;
 const BURST_WINDOW_MS = 15 * 60_000;
+const KEEP_FAILS = Math.max(BURST_MIN, ROBOT.fails);
+
+/** As falhas recentes (uma por linha) antes do login tem cara de robo? */
+function robotBurst(lines, now) {
+  const users = new Set();
+  const gaps = [];
+  let prev = null;
+  for (const l of lines) {
+    if (now - l.ts > BURST_WINDOW_MS) continue;
+    if (l.user) users.add(l.user);
+    if (prev !== null) gaps.push(l.ts - prev);
+    prev = l.ts;
+  }
+  gaps.sort((x, y) => x - y);
+  const median = gaps.length ? gaps[Math.floor(gaps.length / 2)] : null;
+  return users.size >= ROBOT.users || (median !== null && median < ROBOT.medianGapMs);
+}
 // e os de ssh-acesso-depois-de-erros.yml: 3 senhas erradas nos 30 min antes
 const RETRY_MIN = 3;
 const RETRY_WINDOW_MS = 30 * 60_000;
@@ -54,9 +73,10 @@ function newActor(ip) {
     first_ts: null,
     last_ts: null,
     events: 0,
-    // recent: horarios das ultimas 8 falhas (basta para saber se houve 8 em 15 min)
-    ssh: { failed: 0, invalid_user: 0, root_attempts: 0, probes: 0, users: new Set(), users_overflow: 0, tried: new Set(), accepted: [], recent: [], burst_access: false, retry_access: 0 },
-    web: { requests: 0, status: { '2xx': 0, '3xx': 0, '4xx': 0, '5xx': 0 }, attacks: {}, scans: 0, crawler: 0, ua: {}, ua_sample: null, paths: [], webshell_ok: 0, webshell_sizes: null, webshell_real: null },
+    // recent: horarios das ultimas 20 falhas (8 em 15 min e a rajada; 20 e robo)
+    // lines: as mesmas falhas, uma por linha, com a conta (ritmo e contas da rajada)
+    ssh: { failed: 0, invalid_user: 0, root_attempts: 0, probes: 0, users: new Set(), users_overflow: 0, tried: new Set(), accepted: [], recent: [], lines: [], burst_access: false, human_burst: false, retry_access: 0 },
+    web: { requests: 0, status: { '2xx': 0, '3xx': 0, '4xx': 0, '5xx': 0 }, attacks: {}, scans: 0, crawler: 0, ua: {}, ua_sample: null, paths: [], webshell_ok: 0, webshell_sizes: null, webshell_real: null, logins: 0, plugin_posts: 0 },
     injection: 0,
     firewall_blocks: 0,
     samples: [],
@@ -131,8 +151,10 @@ export function createActorIndex({ maxActors = 200_000 } = {}) {
             a.ssh.last_fail = ev;
             // sem hora na linha: conta como a mesma rajada (a ordem do arquivo vale)
             const now = Number.isFinite(ev.ts_ms) ? ev.ts_ms : a.ssh.recent.at(-1) ?? 0;
-            for (let k = 0; k < Math.min(w, BURST_MIN); k++) a.ssh.recent.push(now);
-            if (a.ssh.recent.length > BURST_MIN) a.ssh.recent.splice(0, a.ssh.recent.length - BURST_MIN);
+            for (let k = 0; k < Math.min(w, KEEP_FAILS); k++) a.ssh.recent.push(now);
+            if (a.ssh.recent.length > KEEP_FAILS) a.ssh.recent.splice(0, a.ssh.recent.length - KEEP_FAILS);
+            a.ssh.lines.push({ ts: now, user: ev.user ?? null });
+            if (a.ssh.lines.length > KEEP_FAILS) a.ssh.lines.shift();
             if (ev.user && a.ssh.tried.size < MAX_TRIED) a.ssh.tried.add(ev.user);
             sample(a, ev, t);
           } else if (t === 'auth.ssh.invalid_user') {
@@ -143,8 +165,13 @@ export function createActorIndex({ maxActors = 200_000 } = {}) {
             const now = Number.isFinite(ev.ts_ms) ? ev.ts_ms : recent.at(-1) ?? 0;
             // metodo nao registrado: como na regra, nao da para descartar a senha
             if ((!ev.auth_method || PASSWORD_METHODS.has(ev.auth_method)) && recent.length) {
-              // a oitava falha mais recente cabe nos 15 min antes do login: rajada
-              if (recent.length >= BURST_MIN && now - recent[0] <= BURST_WINDOW_MS) a.ssh.burst_access = true;
+              // a oitava falha mais recente cabe nos 15 min antes do login: rajada.
+              // Invasao so com sinal de robo; sem ele, e o dono errando a senha
+              if (recent.length >= BURST_MIN && now - recent[recent.length - BURST_MIN] <= BURST_WINDOW_MS) {
+                const many = recent.length >= ROBOT.fails && now - recent[recent.length - ROBOT.fails] <= BURST_WINDOW_MS;
+                if (many || robotBurst(a.ssh.lines, now)) a.ssh.burst_access = true;
+                else a.ssh.human_burst = true;
+              }
               let near = 0;
               for (const ts of recent) if (now - ts <= RETRY_WINDOW_MS) near += 1;
               a.ssh.retry_access = Math.max(a.ssh.retry_access, near);
@@ -168,6 +195,9 @@ export function createActorIndex({ maxActors = 200_000 } = {}) {
             if (w.status[cls] !== undefined) w.status[cls] += 1;
             w.ua[ev.http.ua_class] = (w.ua[ev.http.ua_class] ?? 0) + 1;
             w.ua_sample ??= ev.http.ua;
+            // senha errada no login do site (3xx costuma ser a certa)
+            if (t === 'web.login_attempt' && !(ev.http.status >= 300 && ev.http.status < 400)) w.logins += 1;
+            else if (t === 'web.plugin_post') w.plugin_posts += 1;
             if (t === 'web.scan') {
               w.scans += 1;
               sample(a, ev, t);
@@ -222,6 +252,12 @@ export function createActorIndex({ maxActors = 200_000 } = {}) {
           }
         }
       }
+    },
+
+    /** O IP pediu ao site algo alem de POST direto em script de plugin (navegou como gente). */
+    browsed(ip) {
+      const a = actors.get(ip);
+      return Boolean(a) && a.web.requests > a.web.plugin_posts;
     },
 
     /** O IP nao fez nada hostil no lote (nenhuma senha errada, ataque web, varredura ou injecao). */
@@ -318,7 +354,7 @@ export function classifyActor(a) {
   const success = a.ssh.accepted.length > 0;
   // nomes TENTADOS (falha, usuario inexistente): o admin que entra em tres contas
   // por chave nao esta varrendo nada
-  const systematic = attempts >= 5 || a.ssh.tried.size >= 3 || webAttacks >= 3 || a.web.scans >= 5;
+  const systematic = attempts >= 5 || a.ssh.tried.size >= 3 || webAttacks >= 3 || a.web.scans >= 5 || a.web.logins >= 10;
 
   if (a.ssh.burst_access || (a.web.webshell_real ?? a.web.webshell_ok) > 0) {
     return { role: 'invasor', score: 10_000 + attempts + webAttacks * 5 };

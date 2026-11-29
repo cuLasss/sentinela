@@ -1,0 +1,22 @@
+title: Configuração do SSH enfraquecida
+id: ssh-config-enfraquecida
+status: stable
+description: >
+  Um comando gravou "PermitRootLogin yes" ou "PasswordAuthentication yes" no
+  sshd_config: o servidor passa a aceitar login direto como root ou por senha.
+  É o que o invasor faz para voltar depois; o administrador quase nunca precisa.
+level: high
+# numa sessao por chave, de um IP sem nenhum sinal de ataque: rotina de admin
+teto_sessao_por_chave: medium
+stage: persistencia
+tags: [attack.persistence, attack.t1556, attack.t1098]
+detection:
+  config:
+    event_type: defense.sshd_weakened
+group-by: [host]
+summary: "o sshd_config de {host} foi alterado para liberar login de root ou por senha: {cmd}{by}"
+falsepositives:
+  - Administrador liberando login por senha de propósito (deveria ser temporário)
+response:
+  - Voltar PermitRootLogin no e PasswordAuthentication no e recarregar o sshd
+  - Descobrir quem rodou o comando e por qual sessão

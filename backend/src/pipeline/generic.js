@@ -172,7 +172,7 @@ export const findException = (message) => EXCEPTION_RE.exec(message)?.[1] ?? nul
  * otimiza objeto de forma fixa, e o normalizador so preenche. `level` nulo =
  * decidido pelo normalizador (num access log o status ja diz tudo).
  */
-function makeEvent({ ts_ms, level = null, message, line, file, line_no, multiline = false }) {
+function makeEvent({ ts_ms, level = null, message, line, file, line_no, multiline = false, forged = null }) {
   return {
     ts_ms,
     ts: isoOf(ts_ms),
@@ -217,6 +217,8 @@ function makeEvent({ ts_ms, level = null, message, line, file, line_no, multilin
     login_id: null,
     login_ids: null,
     ambiguous_login: false,
+    // journald: quem de fato escreveu a linha, quando nao e o programa que ela diz ser
+    forged,
     event_id: null,
   };
 }
@@ -377,11 +379,73 @@ const SAFE_HOST = /^[A-Za-z0-9][\w.-]{0,253}$/;
 /** MESSAGE vem como array de bytes quando a linha nao e UTF-8 limpo. */
 const journalText = (m) => (typeof m === 'string' ? m : Array.isArray(m) ? Buffer.from(m).toString('utf8') : m === null || m === undefined ? '' : String(m));
 
+// Programas cujas linhas viram evento de seguranca. SYSLOG_IDENTIFIER e escrito
+// por quem manda a linha ("logger -t sshd" diz ser o sshd); _COMM e _EXE sao
+// gravados pelo journald a partir do processo de verdade. Nome que nao bate =
+// linha forjada. Sem _COMM nem _EXE (exportado com poucos campos): nao da para
+// conferir, vale como antes
+const TRUSTED_COMM = new Map([
+  ...['sshd', 'sshd-session', 'sshd-auth'].map((k) => [k, /^sshd(?:-session|-auth)?$/]),
+  ...['cron', 'CRON', 'crond'].map((k) => [k, /^crond?$/]),
+  ...['sudo', 'su', 'systemd-logind', 'useradd', 'usermod', 'userdel', 'groupadd', 'gpasswd', 'passwd', 'chpasswd', 'chage'].map((k) => [k, new RegExp(`^${k}$`)]),
+]);
+
+// So denuncia forja a ferramenta feita para escrever no log em nome de outro
+// ("logger -t sshd", "systemd-cat -t sudo"). Nome diferente por si so NAO prova
+// nada: o journald le _COMM/_EXE do /proc quando a linha chega, e o cron e o sudo
+// registram a linha e logo depois viram outro programa (o cron vira "sh", o sudo
+// vira o comando que ele roda). Testado no journal de uma VM Ubuntu 24.04: sem
+// esta trava, 17 linhas legitimas do CRON saiam como forjadas
+const FORGERS = /^(?:logger|systemd-cat)$/;
+
+/** Quem escreveu de fato a linha, quando nao e o programa que ela diz ser (ou null). */
+function forgedBy(j, ident) {
+  const want = TRUSTED_COMM.get(ident);
+  if (!want) return null;
+  const comm = j._COMM === undefined || j._COMM === null ? null : String(j._COMM);
+  const exe = j._EXE === undefined || j._EXE === null ? null : String(j._EXE).split('/').pop();
+  if (comm === null && exe === null) return null;
+  if ((comm !== null && want.test(comm)) || (exe !== null && want.test(exe))) return null;
+  if (!(comm !== null && FORGERS.test(comm)) && !(exe !== null && FORGERS.test(exe))) return null;
+  const uid = /^\d{1,10}$/.test(String(j._UID ?? '')) ? Number(j._UID) : null;
+  return { ident, comm: (comm ?? exe).slice(0, 64), uid };
+}
+
 /**
- * `journalctl -o json`: cada linha vira a mesma linha que o rsyslog gravaria
+ * Uma linha de `journalctl -o json` vira a mesma linha que o rsyslog gravaria
  * ("web-01 sshd[1201]: Failed password ..."), e dali segue o caminho do syslog.
  * O horario e o __REALTIME_TIMESTAMP (microssegundos desde 1970, em UTC).
  */
+function journalEvent(raw, file, lineNo, stats) {
+  const line = cleanLine(raw);
+  if (!line.trim()) return null;
+  let j;
+  try {
+    j = JSON.parse(line);
+  } catch {
+    stats.orphans += 1; // linha cortada ou que nao e do journald
+    return null;
+  }
+  const us = Number(j?.__REALTIME_TIMESTAMP ?? j?._SOURCE_REALTIME_TIMESTAMP);
+  const msg = journalText(j?.MESSAGE).replace(/\s+$/, '');
+  if (!Number.isFinite(us) || !msg) {
+    stats.orphans += 1;
+    return null;
+  }
+  const ident = String(j.SYSLOG_IDENTIFIER ?? j._COMM ?? 'journal');
+  const program = SAFE_PROGRAM.test(ident) ? ident : 'journal';
+  const pid = /^\d{1,10}$/.test(String(j._PID ?? j.SYSLOG_PID ?? '')) ? `[${j._PID ?? j.SYSLOG_PID}]` : '';
+  const host = SAFE_HOST.test(String(j._HOSTNAME ?? '')) ? j._HOSTNAME : 'localhost';
+  const prio = PRIORITY[Number(j.PRIORITY)] ?? null;
+  stats.records += 1;
+  // epoch e UTC por definicao: o fuso e explicito
+  stats.with_tz = (stats.with_tz ?? 0) + 1;
+  const message = `${host} ${program}${pid}: ${msg}`;
+  // `line` e o texto da mensagem: um access log do nginx mandado ao journald
+  // continua sendo lido como access log
+  return makeEvent({ ts_ms: us / 1000, level: prio, message, line: msg.split('\n', 1)[0], file, line_no: lineNo, multiline: msg.includes('\n'), forged: forgedBy(j, ident) });
+}
+
 async function* iterateJournald(filePath, stats) {
   const file = basename(filePath);
   let lineNo = 0;
@@ -390,33 +454,8 @@ async function* iterateJournald(filePath, stats) {
     for (const raw of lines) {
       lineNo += 1;
       stats.lines += 1;
-      const line = cleanLine(raw);
-      if (!line.trim()) continue;
-      let j;
-      try {
-        j = JSON.parse(line);
-      } catch {
-        stats.orphans += 1; // linha cortada ou que nao e do journald
-        continue;
-      }
-      const us = Number(j?.__REALTIME_TIMESTAMP ?? j?._SOURCE_REALTIME_TIMESTAMP);
-      const msg = journalText(j?.MESSAGE).replace(/\s+$/, '');
-      if (!Number.isFinite(us) || !msg) {
-        stats.orphans += 1;
-        continue;
-      }
-      const ident = String(j.SYSLOG_IDENTIFIER ?? j._COMM ?? 'journal');
-      const program = SAFE_PROGRAM.test(ident) ? ident : 'journal';
-      const pid = /^\d{1,10}$/.test(String(j._PID ?? j.SYSLOG_PID ?? '')) ? `[${j._PID ?? j.SYSLOG_PID}]` : '';
-      const host = SAFE_HOST.test(String(j._HOSTNAME ?? '')) ? j._HOSTNAME : 'localhost';
-      const prio = PRIORITY[Number(j.PRIORITY)] ?? null;
-      stats.records += 1;
-      // epoch e UTC por definicao: o fuso e explicito
-      stats.with_tz = (stats.with_tz ?? 0) + 1;
-      const message = `${host} ${program}${pid}: ${msg}`;
-      // `line` e o texto da mensagem: um access log do nginx mandado ao journald
-      // continua sendo lido como access log
-      out.push(makeEvent({ ts_ms: us / 1000, level: prio, message, line: msg.split('\n', 1)[0], file, line_no: lineNo, multiline: msg.includes('\n') }));
+      const ev = journalEvent(raw, file, lineNo, stats);
+      if (ev) out.push(ev);
     }
     if (out.length) yield out;
   }
@@ -497,11 +536,14 @@ export async function openSource(filePath) {
  * e sem guardar nada. `startLine`: numero da primeira linha entregue — a
  * evidencia clicavel rele o arquivo por esse numero. Linha sem data devolve null.
  */
-export function createLineParser(file, { startLine = 0 } = {}) {
+export function createLineParser(file, { startLine = 0, format = 'texto' } = {}) {
   const hint = { last: -1 };
   let lineNo = startLine;
+  // journald seguido em JSON: o mesmo leitor do arquivo exportado (confere _COMM)
+  const jstats = { orphans: 0, records: 0 };
   const parse = (raw) => {
     lineNo += 1;
+    if (format === 'journald') return journalEvent(raw, file, lineNo, jstats);
     const line = cleanLine(raw);
     if (!line || !line.trim()) return null;
     const t = findTimestamp(line, hint);

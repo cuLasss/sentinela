@@ -1,0 +1,30 @@
+title: Login de root liberado e usado logo depois
+id: ssh-root-liberado-e-usado
+status: stable
+description: >
+  Alguém enfraqueceu o SSH (PermitRootLogin yes, login por senha) ou trocou a
+  senha do root e, pouco depois, houve login direto como root. É a porta dos
+  fundos sendo aberta e usada. Shell de root por sudo (sudo -i, sudo su -)
+  sozinho não conta: é rotina de administrador.
+case_title: Login de root liberado e usado
+# o IP do login de root vira "suspeito"; outra prova no caso confirma a invasao
+prova_acesso: suspeita
+level: high
+stage: persistencia
+tags: [attack.persistence, attack.t1098, attack.initial_access, attack.t1078.003]
+detection:
+  preparo:
+    event_type: [defense.sshd_weakened, account.root_password]
+  login:
+    event_type: auth.ssh.root_accepted
+correlation:
+  type: temporal_ordered
+  rules: [preparo, login]
+  group-by: [host]
+  timespan: 24h
+summary: "em {host}, o login de root foi preparado (SSH liberado ou senha do root trocada) e, {gap} depois, {src_ip} entrou como root"
+falsepositives:
+  - Administrador que liberou o root de propósito e entrou em seguida (deveria ser temporário)
+response:
+  - Fechar o login de root (PermitRootLogin no), trocar a senha do root e encerrar as sessões dele
+  - Bloquear o IP do login de root e revisar a sessão que preparou o acesso

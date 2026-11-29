@@ -168,7 +168,8 @@ export function startVigia({ sources = process.env.SENTINELA_VIGIA_FONTES || 'au
     if (gen !== v.generation) return;
     if (source) remember(file, source, firstLine, lines);
     let parse = v.parsers.get(file);
-    if (!parse) v.parsers.set(file, (parse = createLineParser(file)));
+    // o journald chega em JSON: o leitor confere quem escreveu cada linha (_COMM)
+    if (!parse) v.parsers.set(file, (parse = createLineParser(file, { format: file === 'journald' ? 'journald' : 'texto' })));
     parse.reset(firstLine - 1);
     for (const raw of lines) {
       v.lines += 1;

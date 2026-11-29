@@ -1,0 +1,30 @@
+title: Força bruta no login do site
+id: web-forca-bruta-login
+status: stable
+description: >
+  O mesmo IP mandou muitas senhas ao formulário de login do site
+  (/wp-login.php, /xmlrpc.php, /login) em poucos minutos, sem entrar. É um robô
+  adivinhando a senha do painel. Sozinho, é tentativa: ninguém entrou.
+level: medium
+stage: acesso_inicial
+tags: [attack.credential_access, attack.t1110.001]
+detection:
+  falha:
+    # 3xx costuma ser a senha certa (ou o login mandando de volta): fica de fora
+    - event_type: web.login_attempt
+      http.status|lt: 300
+    - event_type: web.login_attempt
+      http.status|gte: 400
+correlation:
+  type: event_count
+  rules: [falha]
+  group-by: [src_ip]
+  timespan: 10m
+  condition:
+    gte: 10
+summary: "{src_ip} tentou {count} senhas no login do site em {span} ({endpoint})"
+falsepositives:
+  - Muitas pessoas entrando pelo mesmo IP (rede de empresa com um IP só)
+response:
+  - Limitar as tentativas de login por IP (fail2ban, plugin de limite de login) e exigir segundo fator no painel
+  - Bloquear o acesso ao /xmlrpc.php se ele não for usado

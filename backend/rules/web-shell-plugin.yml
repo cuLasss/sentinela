@@ -1,0 +1,32 @@
+title: Script de plugin recém-enviado recebendo comandos
+id: web-shell-plugin
+status: stable
+description: >
+  Um plugin ou tema foi enviado pelo painel e, pouco depois, um script .php
+  dentro de wp-content/plugins ou themes passou a receber POST direto, com
+  sucesso. O WordPress de verdade fala com os plugins pelo admin-ajax.php; POST
+  direto no arquivo do plugin recém-chegado é o jeito de usar um web shell sem
+  deixar o comando na URL.
+case_title: Invasão pelo site (plugin com web shell)
+# prova junto com outra prova do caso (login no painel depois de forca bruta)
+prova_acesso: com_outro
+level: high
+stage: persistencia
+tags: [attack.persistence, attack.t1505.003]
+detection:
+  envio:
+    event_type: web.plugin_upload
+  execucao:
+    event_type: web.plugin_post
+correlation:
+  type: temporal_ordered
+  rules: [envio, execucao]
+  # o access log nao tem o nome do site: o lote inteiro e um site so
+  group-by: [kind]
+  timespan: 1h
+summary: "um plugin foi enviado pelo painel e, {gap} depois, {src_ip} mandou POST direto para {endpoint} (resposta {status}, {size})"
+falsepositives:
+  - Plugin legítimo que recebe formulário direto no próprio arquivo (raro; confira o código)
+response:
+  - Copiar a pasta do plugin para perícia e removê-la do site
+  - Bloquear o IP que mandou os POST e trocar as senhas do painel

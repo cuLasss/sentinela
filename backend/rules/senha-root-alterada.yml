@@ -1,0 +1,18 @@
+title: Senha do root alterada
+id: senha-root-alterada
+status: stable
+description: >
+  A senha da conta root foi trocada (passwd root, chpasswd). Com login de root
+  liberado no SSH, é uma porta dos fundos; sozinha, pode ser manutenção.
+level: medium
+stage: persistencia
+tags: [attack.persistence, attack.t1098]
+detection:
+  root:
+    event_type: account.root_password
+group-by: [host]
+summary: "a senha do root foi alterada em {host}{by}"
+falsepositives:
+  - Administrador definindo a senha do root num servidor novo
+response:
+  - Confirmar com a equipe quem trocou a senha e por quê

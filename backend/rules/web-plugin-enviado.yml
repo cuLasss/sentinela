@@ -1,0 +1,19 @@
+title: Plugin ou tema enviado pelo painel do site
+id: web-plugin-enviado
+status: stable
+description: >
+  Alguém enviou um arquivo de plugin ou tema pelo painel do WordPress
+  (update.php?action=upload-plugin). O administrador faz isso às vezes; o invasor
+  que entrou no painel faz para instalar um web shell. Sozinho, fica na fila.
+level: medium
+stage: persistencia
+tags: [attack.persistence, attack.t1505.003]
+detection:
+  envio:
+    event_type: web.plugin_upload
+group-by: [src_ip]
+summary: "{src_ip} enviou um plugin ou tema pelo painel do site ({endpoint} → {status})"
+falsepositives:
+  - Administrador instalando um plugin por arquivo .zip
+response:
+  - Conferir na pasta wp-content/plugins (e themes) o que foi instalado nesse horário
