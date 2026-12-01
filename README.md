@@ -6,7 +6,7 @@
 
 <p align="center">
   Detecta invasões nos logs do servidor e aponta a linha original de cada conclusão.<br/>
-  <b>Demonstração:</b> <a href="https://sentinela.cul4s.com">sentinela.cul4s.com</a> · Hack Brasil 2026 · Trilha 06 — Cibersegurança
+  <b>Demonstração:</b> <a href="https://sentinela.cul4s.com">sentinela.cul4s.com</a> · <b>Vídeo (3 min):</b> <a href="https://youtu.be/onPbs03BIjs">youtu.be/onPbs03BIjs</a><br/>Hack Brasil 2026 · Trilha 06 — Cibersegurança
 </p>
 
 ---
