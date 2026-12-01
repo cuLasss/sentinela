@@ -230,7 +230,7 @@ O motor de redução de contexto e o relatório auditado nasceram no nosso proje
 
 **Error 404** — Hack Brasil 2026, Trilha 06 (Cibersegurança).
 
-Lucas Martin da Silva · Matheus Maia · Breno André Duarte · Ronaldo Crojan
+Lucas Martin da Silva · Breno André Duarte · Ronaldo Crojan
 
 ## Licença
 
