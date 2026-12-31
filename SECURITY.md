@@ -7,7 +7,7 @@ Achou uma falha no Sentinela? Obrigado. Conte em particular, nunca numa issue p�
 ## Escopo
 
 - O código deste repositório.
-- A demonstração pública em https://sentinela.cul4s.com.
+- A demonstração pública, encerrada depois do Hack Brasil 2026.
 
 Na demonstração, por favor: nada de negação de serviço ou varredura em massa, nada de tentar
 sair da aplicação para a máquina, e nada de enviar log real de terceiros (ela é pública e
